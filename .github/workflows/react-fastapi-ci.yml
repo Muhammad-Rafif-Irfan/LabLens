@@ -9,7 +9,7 @@ on:
       - "backend/**"
       - "frontend/**"
       - "core/**"
-      - "tests/test_api.py"
+      - "tests/**"
       - ".github/workflows/react-fastapi-ci.yml"
 
 jobs:
@@ -25,7 +25,7 @@ jobs:
       - run: pip install -r backend/requirements.txt
       - run: pip install pytest
       - run: python -m compileall -q backend core
-      - run: python -m pytest -q tests/test_api.py
+      - run: python -m pytest -q
 
   frontend:
     runs-on: ubuntu-latest
