@@ -1,5 +1,10 @@
 import hashlib
 
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+from sklearn.ensemble import IsolationForest, RandomForestRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 
 from components.theme import apply_theme
@@ -9,6 +14,9 @@ from core.profiling import build_quality_table, dataset_summary, numeric_columns
 st.set_page_config(page_title="LabLens · Research Workspace", page_icon="🔬", layout="wide")
 apply_theme()
 
+st.markdown('<div class="ll-eyebrow">EXPERIMENTAL DATA WORKSPACE</div>', unsafe_allow_html=True)
+st.title("LabLens")
+st.markdown('<div class="ll-subtitle">Understand your data. Discover what matters.</div>', unsafe_allow_html=True)
 with st.sidebar:
     st.markdown("## 🔬 LabLens")
     st.caption("Research analytics workspace")
