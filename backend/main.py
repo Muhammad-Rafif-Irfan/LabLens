@@ -3,7 +3,7 @@ import os
 
 import numpy as np
 import pandas as pd
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from sklearn.ensemble import IsolationForest
 
@@ -47,8 +47,8 @@ def health():
 @app.post("/api/inspect")
 async def inspect_csv(
     file: UploadFile = File(...),
-    date_col: str = "",
-    amount_col: str = "",
+    date_col: str = Form(""),
+    amount_col: str = Form(""),
 ):
     frame = read_csv(await file.read())
     date_candidates = []
@@ -99,9 +99,9 @@ async def overview(
 @app.post("/api/anomalies")
 async def anomalies(
     file: UploadFile = File(...),
-    date_col: str = "",
-    amount_col: str = "",
-    contamination: float = 0.02,
+    date_col: str = Form(...),
+    amount_col: str = Form(...),
+    contamination: float = Form(0.02),
 ):
     if not 0.005 <= contamination <= 0.10:
         raise HTTPException(status_code=400, detail="Contamination must be between 0.005 and 0.10.")
@@ -125,10 +125,10 @@ async def anomalies(
 @app.post("/api/forecast")
 async def forecast(
     file: UploadFile = File(...),
-    date_col: str = "",
-    amount_col: str = "",
-    metric: str = "Net cash flow",
-    horizon: int = 14,
+    date_col: str = Form(...),
+    amount_col: str = Form(...),
+    metric: str = Form("Net cash flow"),
+    horizon: int = Form(14),
 ):
     if metric not in {"Net cash flow", "Income", "Expenses"}:
         raise HTTPException(status_code=400, detail="Unsupported forecast metric.")
