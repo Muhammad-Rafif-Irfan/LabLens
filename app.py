@@ -7,13 +7,47 @@ import streamlit as st
 from sklearn.ensemble import IsolationForest, RandomForestRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 
-st.set_page_config(page_title="LabLens", page_icon="🔬", layout="wide")
-st.title("🔬 LabLens")
-st.subheader("Understand your experimental data, faster.")
-st.caption("Profile, visualize, and inspect unusual observations in your dataset.")
+st.set_page_config(page_title="LabLens · Research Workspace", page_icon="🔬", layout="wide")
+
+# LabLens visual system: restrained, light, modern research workspace.
+st.markdown("""
+<style>
+  :root { --ll-ink: #0f172a; --ll-muted: #64748b; --ll-blue: #2563eb; }
+  .stApp { background: #f8fafc; color: var(--ll-ink); }
+  [data-testid="stHeader"] { background: rgba(248,250,252,.88); }
+  [data-testid="stSidebar"] { background: #ffffff; border-right: 1px solid #e2e8f0; }
+  [data-testid="stSidebar"] .block-container { padding-top: 1.5rem; }
+  [data-testid="stMetric"] {
+    background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px;
+    padding: 16px 18px; box-shadow: 0 1px 2px rgba(15,23,42,.03);
+  }
+  [data-testid="stMetricLabel"] { color: #64748b; }
+  [data-testid="stTabs"] button { font-weight: 600; }
+  [data-testid="stDataFrame"], [data-testid="stPlotlyChart"] {
+    border-radius: 12px; overflow: hidden;
+  }
+  div.stButton > button, div.stDownloadButton > button {
+    border-radius: 9px; font-weight: 600; min-height: 2.6rem;
+  }
+  div[data-testid="stAlert"] { border-radius: 10px; }
+  h1, h2, h3 { letter-spacing: -0.025em; }
+  .ll-eyebrow { color: #2563eb; font-size: .75rem; font-weight: 750;
+    letter-spacing: .11em; text-transform: uppercase; margin-bottom: .35rem; }
+  .ll-subtitle { color: #64748b; font-size: 1rem; margin-top: -.5rem; }
+  .ll-panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px;
+    padding: 1.1rem 1.25rem; margin: .5rem 0 1rem; }
+</style>
+""", unsafe_allow_html=True)
+
+st.markdown('<div class="ll-eyebrow">EXPERIMENTAL DATA WORKSPACE</div>', unsafe_allow_html=True)
+st.title("LabLens")
+st.markdown('<div class="ll-subtitle">Understand your data. Discover what matters.</div>', unsafe_allow_html=True)
 
 with st.sidebar:
-    st.header("Dataset")
+    st.markdown("## 🔬 LabLens")
+    st.caption("Research analytics workspace")
+    st.divider()
+    st.header("Your dataset")
     uploaded = st.file_uploader("Upload CSV", type=["csv"])
     contamination = st.slider("Expected anomaly proportion", 0.01, 0.20, 0.05, 0.01)
     seed = st.number_input("Random seed", 0, 9999, 42)
@@ -93,12 +127,19 @@ suggested_features = [
 if not suggested_features:
     suggested_features = numeric.copy()
 
-st.caption(f"Dataset: **{source}** · {len(df):,} rows · {len(df.columns):,} columns")
+st.markdown(
+    f'<div class="ll-panel"><div class="ll-eyebrow">ACTIVE DATASET</div>'
+    f'<strong>{source}</strong><span style="color:#64748b"> &nbsp;·&nbsp; {len(df):,} observations'
+    f' &nbsp;·&nbsp; {len(df.columns):,} variables</span></div>',
+    unsafe_allow_html=True,
+)
 overview, visuals, detection, correlation, forecasting, report_tab = st.tabs(
-    ["Overview", "Visualize", "Anomaly detection", "Correlation", "Forecasting", "Report"]
+    ["Overview", "Data explorer", "Anomaly detection", "Correlation", "Predictive analysis", "Reports"]
 )
 
 with overview:
+    st.markdown("### Workspace overview")
+    st.caption("A quick read of dataset size, structure, and completeness.")
     a, b, c, d = st.columns(4)
     a.metric("Rows", f"{len(df):,}")
     b.metric("Columns", f"{len(df.columns):,}")
