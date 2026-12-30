@@ -19,10 +19,14 @@ with st.sidebar:
     seed = st.number_input("Random seed", 0, 9999, 42)
 
 if uploaded is None:
-    st.info("Upload a CSV file or load the sample dataset.")
-    if st.button("Load sample dataset", type="primary"):
+    st.info("Upload a CSV file or load one of the sample datasets.")
+    sample_left, sample_right = st.columns(2)
+    if sample_left.button("Load experiment sample", type="primary"):
         st.session_state["df"] = pd.read_csv("data/sample_experiment.csv")
         st.session_state["source"] = "sample_experiment.csv"
+    elif sample_right.button("Load time-series sample"):
+        st.session_state["df"] = pd.read_csv("data/sample_timeseries.csv")
+        st.session_state["source"] = "sample_timeseries.csv"
     elif "df" not in st.session_state:
         st.markdown("### What you can do")
         st.markdown(
