@@ -2,7 +2,7 @@
 
 **AI-powered exploratory analysis for experimental datasets.**
 
-LabLens helps researchers inspect CSV data, understand data quality, visualize numeric features, and identify unusual observations using machine learning.
+LabLens helps researchers inspect CSV data, understand data quality, visualize numeric features, identify unusual observations, explore correlations, and create baseline time-series forecasts.
 
 ## MVP features
 
@@ -11,7 +11,10 @@ LabLens helps researchers inspect CSV data, understand data quality, visualize n
 - Explore distributions with interactive histograms and box plots.
 - Explore relationships between numeric features with scatter plots.
 - Detect potentially unusual rows using Isolation Forest.
-- Export a Markdown analysis report and an annotated CSV.
+- Explore pairwise numeric relationships with Pearson or Spearman correlation.
+- Forecast one numeric time-series variable using lagged observations and Random Forest regression.
+- Compare forecasting MAE with a last-observation (naive) baseline.
+- Export a Markdown analysis report, annotated dataset, and forecast CSV.
 
 ## Getting started
 
@@ -34,13 +37,23 @@ On Windows PowerShell, activate the environment with:
 
 ## Sample dataset
 
-Use the sample file at `data/sample_experiment.csv` to try the application.
+Use the sample file at `data/sample_experiment.csv` to try the application. It is designed for general data exploration and anomaly detection; it is not a meaningful time-series dataset. Upload an ordered time-series dataset to test forecasting.
 
 ## Methodology and limitations
 
-Isolation Forest is applied to selected numeric columns. Missing numeric values are median-imputed for model input; the original dataset remains unchanged in the displayed/exported result.
+### Anomaly detection
 
-An anomaly is an observation that differs from learned data patterns. It is **not automatically an error, faulty measurement, or invalid experiment**. Interpret flagged rows in their scientific context.
+Isolation Forest is applied to selected numeric columns. Missing numeric values are median-imputed for model input; the original dataset remains unchanged in the displayed/exported result. An anomaly is not automatically an error, faulty measurement, or invalid experiment. Interpret flagged rows in their scientific context.
+
+### Correlation analysis
+
+Pearson correlation measures linear association; Spearman correlation measures monotonic association using ranks. Pairwise missing values are excluded. Correlation does not establish causation, and results can be sensitive to outliers and sample size.
+
+### Time-series forecasting
+
+The forecasting MVP uses a univariate Random Forest regressor with lagged observations. Rows are sorted by a selected date/time column, or kept in their existing order when no time column is available. The final 20% of lagged observations are held out chronologically for one-step-ahead evaluation. MAE and RMSE are reported alongside a naive last-observation baseline. Future values are generated recursively.
+
+This is a baseline forecasting feature, not an automatic model-selection system. It does not explicitly model seasonality, external variables, uncertainty intervals, or structural changes. Forecasts require meaningful chronological ordering and should be interpreted in the context of the experiment.
 
 ## Tech stack
 
