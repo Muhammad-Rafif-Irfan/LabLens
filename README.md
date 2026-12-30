@@ -7,7 +7,8 @@ LabLens helps researchers inspect CSV data, understand data quality, visualize n
 ## MVP features
 
 - Upload and preview CSV datasets.
-- Profile columns, data types, missing values, and descriptive statistics.
+- Profile columns, data types, missing values, duplicate rows, and descriptive statistics.
+- Generate evidence-based insights about data quality, distribution shape, and strong pairwise associations.
 - Explore distributions with interactive histograms and box plots.
 - Explore relationships between numeric features with scatter plots.
 - Detect potentially unusual rows using Isolation Forest.
@@ -38,6 +39,17 @@ On Windows PowerShell, activate the environment with:
 ## Sample dataset
 
 Two sample files are included:\n\n- `data/sample_experiment.csv` for general data exploration and anomaly detection.\n- `data/sample_timeseries.csv` for correlation analysis and time-series forecasting. It contains synthetic daily measurements for demonstration, not real scientific observations.
+
+## Insight Engine
+
+The Insight Engine uses deterministic checks and descriptive statistics to surface missingness, duplicate rows, strongly skewed numeric distributions, strong Pearson associations, and the output of a completed anomaly run. Findings include supporting evidence and are prompts for human review, not causal claims or scientific conclusions.
+
+## Project structure
+
+- `app.py` — Streamlit application and workflow orchestration.
+- `core/profiling.py` — reusable dataset profiling functions.
+- `core/insights.py` — evidence-based descriptive insight generation.
+- `components/theme.py` — shared visual theme.
 
 ## Methodology and limitations
 
