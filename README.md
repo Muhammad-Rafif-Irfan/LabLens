@@ -1,21 +1,51 @@
 # LabLens
 
-**AI-powered exploratory analysis for experimental datasets.**
+**AI-assisted financial monitoring and transaction investigation.**
 
-LabLens helps researchers inspect CSV data, understand data quality, visualize numeric features, identify unusual observations, explore correlations, and create baseline time-series forecasts.
+LabLens helps small businesses and finance teams review transaction records, identify unusual activity, and explore short-term financial trends through an accessible CSV-based workspace.
 
-## MVP features
+## Product workflow
 
-- Upload and preview CSV datasets.
-- Profile columns, data types, missing values, duplicate rows, and descriptive statistics.
-- Generate evidence-based insights about data quality, distribution shape, and strong pairwise associations.
-- Explore distributions with interactive histograms and box plots.
-- Explore relationships between numeric features with scatter plots.
-- Detect potentially unusual rows using Isolation Forest.
-- Explore pairwise numeric relationships with Pearson or Spearman correlation.
-- Forecast one numeric time-series variable using lagged observations and Random Forest regression.
-- Compare forecasting MAE with a last-observation (naive) baseline.
-- Export a Markdown analysis report, annotated dataset, and forecast CSV.
+1. Upload a transaction CSV containing a date/time field and a signed numeric amount.
+2. Review income, expenses, net cash flow, and transaction activity.
+3. Run anomaly detection to surface transactions that differ from the dataset's overall pattern.
+4. Explore daily income, expense, or net cash-flow trends and evaluate estimates against simple baselines.
+5. Export a financial review summary and cleaned transaction data.
+
+## Features
+
+- **Landing page:** product overview, workflow explanation, and Start demo entry point.
+- **Financial overview:** income, expenses, net cash flow, and daily activity.
+- **Anomaly investigation:** Isolation Forest review queue using amount magnitude and transaction-time features.
+- **Financial trend prediction:** daily aggregation and a Ridge trend model with weekday effects.
+- **Holdout evaluation:** chronological validation compared with last-day and weekly seasonal baselines.
+- **Transaction register:** searchable view of uploaded records.
+- **Reports:** downloadable Markdown summary, cleaned transaction data, and forecast CSV.
+
+## CSV format
+
+The MVP expects:
+- One date/time column.
+- One numeric **signed amount** column: positive values represent income and negative values represent expenses.
+
+Example:
+
+| date | amount | category |
+|---|---:|---|
+| 2026-01-01 | 1250000 | Sales |
+| 2026-01-01 | -250000 | Supplies |
+
+The app allows users to map the date and amount columns. Currency is not inferred; values are displayed in the units provided by the uploaded dataset.
+
+## Forecasting methodology
+
+Transactions are aggregated into daily income, expense, or net cash-flow series. A Ridge regression model uses a linear time component and day-of-week effects. Evaluation uses a chronological holdout and compares the model's MAE with last-day and same-weekday baselines. The future estimate is generated from the fitted trend model rather than recursively feeding predictions back into itself.
+
+The forecast is exploratory. It does not account for known upcoming bills, one-off events, planned business changes, or external economic conditions. If the model does not outperform the simple baselines on the holdout, the interface explicitly warns that the estimate is low-confidence.
+
+## Anomaly detection methodology
+
+Isolation Forest uses transaction amount magnitude, hour, weekday, and day of month to identify unusual records. The review queue is a prioritization aid, not a fraud classifier. An unusual transaction may be legitimate, and a flagged record must be reviewed in context. The model does not establish fraud, unauthorized activity, or wrongdoing.
 
 ## Getting started
 
@@ -30,46 +60,19 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-On Windows PowerShell, activate the environment with:
+On Windows PowerShell:
 
 ```powershell
 .venv\Scripts\Activate.ps1
 ```
 
-## Sample dataset
-
-Two sample files are included:\n\n- `data/sample_experiment.csv` for general data exploration and anomaly detection.\n- `data/sample_timeseries.csv` for correlation analysis and time-series forecasting. It contains synthetic daily measurements for demonstration, not real scientific observations.
-
-## Insight Engine
-
-The Insight Engine uses deterministic checks and descriptive statistics to surface missingness, duplicate rows, strongly skewed numeric distributions, strong Pearson associations, and the output of a completed anomaly run. Findings include supporting evidence and are prompts for human review, not causal claims or scientific conclusions.
-
 ## Project structure
 
-- `app.py` — Streamlit application and workflow orchestration.
-- `core/profiling.py` — reusable dataset profiling functions.
-- `core/insights.py` — evidence-based descriptive insight generation.
+- `app.py` — landing page and financial workspace.
+- `core/finance.py` — transaction preparation, anomaly features, and trend forecasting.
 - `components/theme.py` — shared visual theme.
+- `tests/` — unit tests.
 
-## Methodology and limitations
+## Limitations
 
-### Anomaly detection
-
-Isolation Forest is applied to selected numeric columns. Missing numeric values are median-imputed for model input; the original dataset remains unchanged in the displayed/exported result. An anomaly is not automatically an error, faulty measurement, or invalid experiment. Interpret flagged rows in their scientific context.
-
-### Correlation analysis
-
-Pearson correlation measures linear association; Spearman correlation measures monotonic association using ranks. Pairwise missing values are excluded. Correlation does not establish causation, and results can be sensitive to outliers and sample size.
-
-### Time-series forecasting
-
-The forecasting MVP uses a univariate Random Forest regressor with lagged observations. Rows are sorted by a selected date/time column, or kept in their existing order when no time column is available. The final 20% of lagged observations are held out chronologically for one-step-ahead evaluation. MAE and RMSE are reported alongside a naive last-observation baseline. Future values are generated recursively.
-
-This is a baseline forecasting feature, not an automatic model-selection system. It does not explicitly model seasonality, external variables, uncertainty intervals, or structural changes. Forecasts require meaningful chronological ordering and should be interpreted in the context of the experiment.
-
-## Tech stack
-
-- Streamlit
-- Pandas and NumPy
-- Plotly
-- Scikit-learn
+LabLens is an MVP for financial monitoring and investigation support. It is not a bank-connected service, accounting system, fraud verdict engine, or financial advice. Demo data is synthetic. Results depend on the quality, completeness, and meaning of uploaded records.
