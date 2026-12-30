@@ -1,20 +1,16 @@
-import hashlib
-
-import numpy as np
-import pandas as pd
-import plotly.express as px
-import plotly.graph_objects as go
 import streamlit as st
-from sklearn.ensemble import IsolationForest
 
 from components.theme import apply_theme
-from core.finance import forecast_daily_trend, prepare_transactions, transaction_features
 
 st.set_page_config(page_title="LabLens | Financial Intelligence", page_icon="◈", layout="wide")
 apply_theme()
 
 
 def make_demo_data():
+    # Heavy data libraries are loaded only when the user starts the demo.
+    import numpy as np
+    import pandas as pd
+
     rng = np.random.default_rng(17)
     dates = pd.date_range("2026-01-01", periods=150, freq="D")
     rows = []
@@ -97,6 +93,14 @@ if "page" not in st.session_state:
 if st.session_state["page"] == "landing":
     landing()
     st.stop()
+
+# Defer analytics libraries until the user enters the workspace. This keeps
+# the public landing page lightweight and avoids loading ML dependencies on first view.
+import hashlib
+import numpy as np
+import pandas as pd
+import plotly.express as px
+from core.finance import forecast_daily_trend, prepare_transactions, transaction_features
 
 with st.sidebar:
     st.markdown("## ◈ LabLens")
@@ -194,6 +198,8 @@ with anomaly_tab:
     st.write("Isolation Forest looks for transactions that differ from the overall pattern. A flag is a review lead, not a fraud verdict.")
     contamination = st.slider("Expected share of unusual transactions", 0.005, 0.10, 0.02, 0.005, format="%.3f")
     if st.button("Analyze transactions", type="primary"):
+        from sklearn.ensemble import IsolationForest
+
         features = transaction_features(data)
         model = IsolationForest(n_estimators=300, contamination=contamination, random_state=42)
         labels = model.fit_predict(features)
