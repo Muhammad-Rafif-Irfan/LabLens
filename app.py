@@ -4,7 +4,8 @@ import numpy as np
 import pandas as pd
 import plotly.express as px
 import streamlit as st
-from sklearn.ensemble import IsolationForest
+from sklearn.ensemble import IsolationForest, RandomForestRegressor
+from sklearn.metrics import mean_absolute_error, mean_squared_error
 
 st.set_page_config(page_title="LabLens", page_icon="🔬", layout="wide")
 st.title("🔬 LabLens")
@@ -28,6 +29,8 @@ if uploaded is None:
             "- **Profile:** inspect data types, missing values, and descriptive statistics.\n"
             "- **Visualize:** explore distributions and relationships.\n"
             "- **Detect:** flag unusual observations with Isolation Forest.\n"
+            "- **Correlate:** inspect linear and rank-based relationships.\n"
+            "- **Forecast:** estimate future values in ordered time-series data.\n"
             "- **Report:** export an analysis summary and annotated CSV."
         )
         st.stop()
@@ -46,13 +49,13 @@ if df.empty:
     st.error("The dataset is empty.")
     st.stop()
 
-# Clear previous results whenever the loaded dataset changes.
 dataset_signature = hashlib.sha256(
     pd.util.hash_pandas_object(df, index=True).values.tobytes()
     + "|".join(map(str, df.columns)).encode("utf-8")
 ).hexdigest()
 if st.session_state.get("dataset_signature") != dataset_signature:
-    st.session_state.pop("result", None)
+    for key in ("result", "analysis_config", "forecast_result"):
+        st.session_state.pop(key, None)
     st.session_state["dataset_signature"] = dataset_signature
 
 numeric = df.select_dtypes(include=np.number).columns.tolist()
@@ -61,14 +64,16 @@ numeric = df.select_dtypes(include=np.number).columns.tolist()
 def looks_like_identifier(column: str, values: pd.Series) -> bool:
     """Suggest excluding ID-like columns from the default feature selection."""
     name = str(column).strip().lower().replace("-", "_").replace(" ", "_")
-    id_tokens = ("id", "index", "trial", "sample_no", "sample_number", "row_no", "record")
     named_as_id = (
         name in {"id", "index", "trial", "row", "record"}
         or name.endswith(("_id", "_index", "_number", "_no"))
         or name.startswith(("id_", "index_", "trial_"))
     )
     non_missing = values.dropna()
-    mostly_unique = len(non_missing) >= 10 and non_missing.nunique() / len(non_missing) >= 0.9
+    mostly_unique = (
+        len(non_missing) >= 10
+        and non_missing.nunique() / len(non_missing) >= 0.9
+    )
     sequential = (
         len(non_missing) >= 10
         and pd.api.types.is_numeric_dtype(non_missing)
@@ -85,8 +90,8 @@ if not suggested_features:
     suggested_features = numeric.copy()
 
 st.caption(f"Dataset: **{source}** · {len(df):,} rows · {len(df.columns):,} columns")
-overview, visuals, detection, report_tab = st.tabs(
-    ["Overview", "Visualize", "Anomaly detection", "Report"]
+overview, visuals, detection, correlation, forecasting, report_tab = st.tabs(
+    ["Overview", "Visualize", "Anomaly detection", "Correlation", "Forecasting", "Report"]
 )
 
 with overview:
@@ -173,13 +178,11 @@ with detection:
                         "Skipped columns with no finite values: "
                         + ", ".join(map(str, all_missing))
                     )
-
                 if not usable:
                     st.error("None of the selected columns contains usable numeric values.")
                 else:
                     matrix = raw_matrix[usable].copy()
-                    medians = matrix.median()
-                    matrix = matrix.fillna(medians)
+                    matrix = matrix.fillna(matrix.median())
                     varying = [col for col in usable if matrix[col].nunique(dropna=True) > 1]
                     if not varying:
                         st.error("Selected features have no variation after missing-value handling.")
@@ -226,6 +229,246 @@ with detection:
                 "or an invalid experiment."
             )
 
+with correlation:
+    st.subheader("Correlation analysis")
+    st.write(
+        "Explore pairwise relationships between numeric variables. Correlation describes "
+        "association; it does not establish causation."
+    )
+    if len(numeric) < 2:
+        st.warning("At least two numeric columns are needed for correlation analysis.")
+    else:
+        corr_features = st.multiselect(
+            "Variables to compare",
+            numeric,
+            default=numeric,
+            key="correlation_features",
+        )
+        method = st.radio(
+            "Correlation method",
+            ["Pearson", "Spearman"],
+            horizontal=True,
+            help=(
+                "Pearson measures linear association. Spearman measures monotonic "
+                "association using ranks."
+            ),
+            key="correlation_method",
+        )
+        if len(corr_features) < 2:
+            st.info("Select at least two numeric variables.")
+        else:
+            corr_data = df[corr_features].replace([np.inf, -np.inf], np.nan)
+            corr = corr_data.corr(method=method.lower(), min_periods=3)
+            st.plotly_chart(
+                px.imshow(
+                    corr,
+                    text_auto=".2f",
+                    zmin=-1,
+                    zmax=1,
+                    color_continuous_scale="RdBu_r",
+                    aspect="auto",
+                    title=f"{method} correlation matrix",
+                ),
+                use_container_width=True,
+            )
+            st.dataframe(corr.style.format("{:.3f}"), use_container_width=True)
+            st.caption(
+                "Values near +1 indicate positive association, near -1 negative association, "
+                "and near 0 weak linear (Pearson) or monotonic (Spearman) association. "
+                "Pairwise missing values are excluded."
+            )
+
+with forecasting:
+    st.subheader("Time-series forecasting")
+    st.write(
+        "Forecast one numeric variable from its own previous observations. "
+        "Rows must represent observations in chronological order."
+    )
+    if len(numeric) == 0:
+        st.warning("No numeric target columns were found.")
+    elif len(df) < 20:
+        st.warning("At least 20 rows are recommended for this forecasting MVP.")
+    else:
+        date_candidates = []
+        for column in df.select_dtypes(include=["object", "string"]).columns:
+            parsed = pd.to_datetime(df[column], errors="coerce")
+            if parsed.notna().mean() >= 0.8 and parsed.nunique() >= 5:
+                date_candidates.append(column)
+
+        time_options = ["Use current row order"] + date_candidates
+        time_column = st.selectbox(
+            "Time column",
+            time_options,
+            help="Choose a date/time column when available. Otherwise, the existing row order is used.",
+        )
+        target = st.selectbox("Variable to forecast", numeric, key="forecast_target")
+        max_lags = min(20, max(2, len(df) // 4))
+        lag_count = st.slider(
+            "Number of previous observations (lags)",
+            min_value=2,
+            max_value=max_lags,
+            value=min(5, max_lags),
+        )
+        horizon = st.slider(
+            "Forecast horizon (future observations)",
+            min_value=1,
+            max_value=min(30, max(1, len(df) // 2)),
+            value=min(5, min(30, max(1, len(df) // 2))),
+        )
+
+        if st.button("Run forecasting", type="primary"):
+            work = df.copy()
+            time_is_datetime = time_column != "Use current row order"
+            if time_is_datetime:
+                work["_LabLens_time"] = pd.to_datetime(work[time_column], errors="coerce")
+                work = work.dropna(subset=["_LabLens_time"]).sort_values(
+                    "_LabLens_time", kind="stable"
+                )
+            else:
+                work["_LabLens_time"] = np.arange(len(work))
+
+            work["_LabLens_target"] = pd.to_numeric(work[target], errors="coerce")
+            work["_LabLens_target"] = work["_LabLens_target"].replace(
+                [np.inf, -np.inf], np.nan
+            )
+            work = work.dropna(subset=["_LabLens_target"]).reset_index(drop=True)
+            values = work["_LabLens_target"].to_numpy(dtype=float)
+
+            if len(values) <= lag_count + 10:
+                st.error(
+                    "Not enough valid observations after removing missing values. "
+                    "Choose fewer lags or use a larger dataset."
+                )
+            else:
+                lagged = pd.DataFrame({"target": values})
+                for lag in range(1, lag_count + 1):
+                    lagged[f"lag_{lag}"] = lagged["target"].shift(lag)
+                lagged = lagged.dropna().reset_index(drop=True)
+
+                split = int(len(lagged) * 0.8)
+                train = lagged.iloc[:split]
+                test = lagged.iloc[split:]
+                if len(train) < 8 or len(test) < 2:
+                    st.error("The dataset is too small for a reliable chronological holdout.")
+                else:
+                    feature_cols = [f"lag_{lag}" for lag in range(1, lag_count + 1)]
+                    model = RandomForestRegressor(
+                        n_estimators=200,
+                        min_samples_leaf=2,
+                        random_state=int(seed),
+                        n_jobs=-1,
+                    )
+                    model.fit(train[feature_cols], train["target"])
+                    test_predictions = model.predict(test[feature_cols])
+                    baseline_predictions = test[feature_cols[0]].to_numpy()
+                    mae = mean_absolute_error(test["target"], test_predictions)
+                    rmse = float(np.sqrt(mean_squared_error(test["target"], test_predictions)))
+                    baseline_mae = mean_absolute_error(test["target"], baseline_predictions)
+
+                    history = list(values)
+                    future_values = []
+                    for _ in range(horizon):
+                        row = pd.DataFrame(
+                            [[history[-lag] for lag in range(1, lag_count + 1)]],
+                            columns=feature_cols,
+                        )
+                        next_value = float(model.predict(row)[0])
+                        future_values.append(next_value)
+                        history.append(next_value)
+
+                    if time_is_datetime:
+                        times = work["_LabLens_time"]
+                        deltas = times.diff().dropna()
+                        positive_deltas = deltas[deltas > pd.Timedelta(0)]
+                        if positive_deltas.empty:
+                            future_index = [f"Future {i + 1}" for i in range(horizon)]
+                        else:
+                            step = positive_deltas.median()
+                            future_index = [
+                                times.iloc[-1] + step * (i + 1) for i in range(horizon)
+                            ]
+                    else:
+                        future_index = [
+                            f"Future {i + 1}" for i in range(horizon)
+                        ]
+
+                    forecast_table = pd.DataFrame({
+                        "Forecast step": future_index,
+                        f"Predicted {target}": future_values,
+                    })
+                    st.session_state["forecast_result"] = {
+                        "table": forecast_table,
+                        "target": target,
+                        "time_column": time_column,
+                        "lags": lag_count,
+                        "horizon": horizon,
+                        "mae": float(mae),
+                        "rmse": float(rmse),
+                        "baseline_mae": float(baseline_mae),
+                        "test_actual": test["target"].to_numpy(),
+                        "test_predicted": test_predictions,
+                        "test_index": test.index.to_numpy(),
+                        "history": values,
+                        "time_is_datetime": time_is_datetime,
+                    }
+
+        forecast = st.session_state.get("forecast_result")
+        if forecast is not None:
+            st.markdown("#### Holdout evaluation")
+            st.caption(
+                "The final 20% of lagged observations were held out in chronological order. "
+                "Metrics evaluate one-step-ahead predictions on this holdout."
+            )
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Random Forest MAE", f"{forecast['mae']:.4g}")
+            m2.metric("Random Forest RMSE", f"{forecast['rmse']:.4g}")
+            m3.metric("Naive baseline MAE", f"{forecast['baseline_mae']:.4g}")
+            if forecast["mae"] < forecast["baseline_mae"]:
+                st.success("Random Forest performed better than the last-value baseline on this holdout.")
+            else:
+                st.info(
+                    "The last-value baseline performed as well as or better than Random Forest. "
+                    "Treat the forecast cautiously."
+                )
+
+            historical = forecast["history"]
+            display_count = min(100, len(historical))
+            historical_frame = pd.DataFrame({
+                "Step": list(range(len(historical) - display_count, len(historical))),
+                "Value": historical[-display_count:],
+                "Series": "Historical",
+            })
+            future_frame = pd.DataFrame({
+                "Step": list(range(len(historical), len(historical) + len(forecast["table"]))),
+                "Value": forecast["table"][f"Predicted {forecast['target']}"].to_numpy(),
+                "Series": "Forecast",
+            })
+            chart_data = pd.concat([historical_frame, future_frame], ignore_index=True)
+            st.plotly_chart(
+                px.line(
+                    chart_data,
+                    x="Step",
+                    y="Value",
+                    color="Series",
+                    markers=True,
+                    title=f"Historical data and forecast: {forecast['target']}",
+                ),
+                use_container_width=True,
+            )
+            st.markdown("#### Future observations")
+            st.dataframe(forecast["table"], use_container_width=True, hide_index=True)
+            st.download_button(
+                "Download forecast (.csv)",
+                forecast["table"].to_csv(index=False).encode("utf-8"),
+                "lablens_forecast.csv",
+                "text/csv",
+            )
+            st.caption(
+                "This is a univariate baseline forecast using lagged values and a Random Forest. "
+                "It does not model external variables, seasonality explicitly, or prediction intervals. "
+                "Forecast quality depends on data volume, ordering, and stability."
+            )
+
 with report_tab:
     result = st.session_state.get("result")
     config = st.session_state.get("analysis_config", {})
@@ -241,14 +484,22 @@ with report_tab:
         anomaly_count = int((result["Anomaly status"] == "Potential anomaly").sum())
         lines += [
             f"- Potential anomalies: {anomaly_count}",
-            "- Method: Isolation Forest",
-            f"- Features: {', '.join(map(str, config.get('features', [])))}",
-            f"- Expected anomaly proportion setting: {config.get('contamination', 'N/A')}",
-            "- Score interpretation: lower scores indicate more unusual observations.",
-            "- Interpretation: flagged rows require human review.",
+            "- Anomaly method: Isolation Forest",
+            f"- Anomaly features: {', '.join(map(str, config.get('features', [])))}",
+            "- Lower anomaly scores indicate more unusual observations.",
         ]
     else:
         lines.append("- Anomaly detection: not run for the current dataset")
+
+    forecast = st.session_state.get("forecast_result")
+    if forecast is not None:
+        lines += [
+            f"- Forecast target: {forecast['target']}",
+            f"- Forecast horizon: {forecast['horizon']} observations",
+            f"- Forecast model: Random Forest using {forecast['lags']} lags",
+            f"- Forecast holdout MAE: {forecast['mae']:.6g}",
+            f"- Forecast holdout RMSE: {forecast['rmse']:.6g}",
+        ]
     report = "\n".join(lines)
     st.code(report, language="markdown")
     st.download_button(
@@ -264,5 +515,5 @@ with report_tab:
 
 st.divider()
 st.caption(
-    "LabLens MVP · Exploratory analysis only; anomaly flags do not establish scientific validity."
+    "LabLens MVP · Exploratory analysis only; anomaly flags and forecasts do not establish scientific validity."
 )
