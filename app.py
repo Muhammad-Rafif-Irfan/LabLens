@@ -3,6 +3,7 @@ import hashlib
 import numpy as np
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 from sklearn.ensemble import IsolationForest, RandomForestRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error
@@ -314,10 +315,40 @@ with detection:
             )
             if config:
                 st.caption("Features used: " + ", ".join(map(str, config.get("features", []))))
-            st.dataframe(result, use_container_width=True)
+            score_left, score_right = st.columns([1, 1.4])
+            with score_left:
+                st.plotly_chart(
+                    px.histogram(
+                        result,
+                        x="Anomaly score",
+                        color="Anomaly status",
+                        nbins=35,
+                        title="Anomaly score distribution",
+                        color_discrete_map={
+                            "Potential anomaly": "#f59e0b",
+                            "Typical": "#2563eb",
+                        },
+                    ).update_layout(
+                        xaxis_title="Decision-function score (lower = more unusual)",
+                        yaxis_title="Observations",
+                    ),
+                    use_container_width=True,
+                )
+            with score_right:
+                st.markdown("#### Most unusual observations")
+                st.caption("Sorted by the lowest anomaly score. Review these rows in their experimental context.")
+                flagged_view = flagged.sort_values("Anomaly score", ascending=True)
+                st.dataframe(
+                    flagged_view.head(20),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+            with st.expander("View all classified observations"):
+                st.dataframe(result, use_container_width=True, hide_index=True)
             st.caption(
                 "An anomaly flag is a candidate for human review, not proof of an error "
-                "or an invalid experiment."
+                "or an invalid experiment. Scores are relative to the selected features "
+                "and fitted Isolation Forest model."
             )
 
 with correlation:
@@ -539,12 +570,48 @@ with forecasting:
             m2.metric("Random Forest RMSE", f"{forecast['rmse']:.4g}")
             m3.metric("Naive baseline MAE", f"{forecast['baseline_mae']:.4g}")
             if forecast["mae"] < forecast["baseline_mae"]:
-                st.success("Random Forest performed better than the last-value baseline on this holdout.")
+                improvement = (forecast["baseline_mae"] - forecast["mae"]) / forecast["baseline_mae"] * 100 if forecast["baseline_mae"] else 0.0
+                st.success(
+                    f"Random Forest reduced holdout MAE by {improvement:.1f}% compared with "
+                    "the last-value baseline."
+                )
             else:
                 st.info(
                     "The last-value baseline performed as well as or better than Random Forest. "
                     "Treat the forecast cautiously."
                 )
+
+            st.markdown("#### Actual vs predicted on holdout")
+            evaluation = pd.DataFrame({
+                "Holdout observation": np.arange(1, len(forecast["test_actual"]) + 1),
+                "Actual": forecast["test_actual"],
+                "Random Forest": forecast["test_predicted"],
+                "Last-value baseline": np.r_[forecast["test_actual"][0], forecast["test_actual"][:-1]],
+            })
+            evaluation_long = evaluation.melt(
+                id_vars="Holdout observation",
+                var_name="Series",
+                value_name="Value",
+            )
+            st.plotly_chart(
+                px.line(
+                    evaluation_long,
+                    x="Holdout observation",
+                    y="Value",
+                    color="Series",
+                    title="Holdout: actual values and model predictions",
+                    color_discrete_map={
+                        "Actual": "#0f172a",
+                        "Random Forest": "#2563eb",
+                        "Last-value baseline": "#f59e0b",
+                    },
+                ),
+                use_container_width=True,
+            )
+            st.caption(
+                "The baseline predicts each holdout point using the immediately preceding "
+                "observed value. This comparison is one-step-ahead, not the recursive future forecast."
+            )
 
             historical = forecast["history"]
             display_count = min(100, len(historical))
