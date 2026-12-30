@@ -1,0 +1,121 @@
+import { useMemo, useState } from "react";
+import { Activity, ArrowRight, ArrowUpRight, BarChart3, Bell, CheckCircle2, ChevronDown, CircleAlert, FileSpreadsheet, FileUp, LayoutDashboard, Search, ShieldCheck, Sparkles, TrendingUp, Wallet, X } from "lucide-react";
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, Bar, BarChart } from "recharts";
+
+const API = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const money = (n) => new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(n ?? 0);
+const demoRows = (() => {
+  const rows = [["date","amount","category","description"]];
+  let seed = 17;
+  const rand = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+  for (let day = 0; day < 150; day++) {
+    const date = new Date(Date.UTC(2026, 0, 1 + day));
+    const count = 5 + Math.floor(rand() * 10);
+    for (let i = 0; i < count; i++) {
+      const income = rand() < .28;
+      const amount = (income ? 1 : -1) * (income ? 80000 + rand() * 900000 : 30000 + rand() * 450000);
+      rows.push([date.toISOString().slice(0,10), amount.toFixed(2), income ? "Sales" : "Operations", "Synthetic demo transaction"]);
+    }
+  }
+  [[12500000,44],[-9800000,91],[18500000,127]].forEach(([amount, day]) => {
+    const date = new Date(Date.UTC(2026,0,1+day)).toISOString().slice(0,10);
+    rows.push([date, amount, "Other", "Synthetic unusual demo entry"]);
+  });
+  return rows.map(r => r.join(",")).join("\n");
+})();
+
+async function postFile(path, file, fields = {}) {
+  const form = new FormData(); form.append("file", file);
+  Object.entries(fields).forEach(([k,v]) => form.append(k, String(v)));
+  const response = await fetch(API + path, { method:"POST", body:form });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.detail || "The request failed.");
+  return body;
+}
+
+function App() {
+  const [page,setPage] = useState("landing");
+  const [file,setFile] = useState(null);
+  const [fileName,setFileName] = useState("");
+  const [mapping,setMapping] = useState(null);
+  const [overview,setOverview] = useState(null);
+  const [anomalies,setAnomalies] = useState(null);
+  const [forecast,setForecast] = useState(null);
+  const [tab,setTab] = useState("Overview");
+  const [busy,setBusy] = useState("");
+  const [error,setError] = useState("");
+  const [contamination,setContamination] = useState("0.02");
+  const [metric,setMetric] = useState("Net cash flow");
+  const [horizon,setHorizon] = useState("14");
+  const [query,setQuery] = useState("");
+  const [rows,setRows] = useState([]);
+
+  async function chooseFile(nextFile) {
+    if (!nextFile) return;
+    setError(""); setBusy("Reading CSV"); setFile(nextFile); setFileName(nextFile.name);
+    setOverview(null); setAnomalies(null); setForecast(null);
+    try {
+      const result = await postFile("/api/inspect", nextFile);
+      setMapping({date_col:result.date_col, amount_col:result.amount_col, date_candidates:result.date_candidates, numeric_candidates:result.numeric_candidates});
+      setPage("workspace");
+    } catch(e) { setError(e.message); }
+    finally { setBusy(""); }
+  }
+  async function useDemo() {
+    const demo = new File([demoRows], "lablens_demo_transactions.csv", {type:"text/csv"});
+    await chooseFile(demo);
+  }
+  async function loadOverview() {
+    if (!file || !mapping) return;
+    setBusy("Building financial overview"); setError("");
+    try { setOverview(await postFile("/api/overview",file,mapping)); }
+    catch(e) { setError(e.message); }
+    finally { setBusy(""); }
+  }
+  async function runAnomalies() {
+    setBusy("Analyzing transaction patterns"); setError("");
+    try { setAnomalies(await postFile("/api/anomalies",file,{...mapping,contamination})); }
+    catch(e) { setError(e.message); }
+    finally { setBusy(""); }
+  }
+  async function runForecast() {
+    setBusy("Evaluating financial trend"); setError("");
+    try { setForecast(await postFile("/api/forecast",file,{...mapping,metric,horizon})); }
+    catch(e) { setError(e.message); }
+    finally { setBusy(""); }
+  }
+  function downloadReport() {
+    if (!overview) return;
+    const content = `# LabLens financial review\n\n- Source: ${fileName}\n- Valid transactions: ${overview.valid_transactions}\n- Period: ${overview.start_date.slice(0,10)} to ${overview.end_date.slice(0,10)}\n- Income: ${money(overview.income)}\n- Expenses: ${money(overview.expenses)}\n- Net cash flow: ${money(overview.net_cash_flow)}\n- Flagged for review: ${anomalies?.flagged_count ?? "Not analyzed"}\n\nAnomaly flags are review leads, not proof of fraud. Forecasts are estimates.\n`;
+    const url=URL.createObjectURL(new Blob([content],{type:"text/markdown"})); const a=document.createElement("a"); a.href=url; a.download="lablens_financial_review.md"; a.click(); URL.revokeObjectURL(url);
+  }
+  const filtered = useMemo(() => (anomalies?.review || []).filter(r => JSON.stringify(r).toLowerCase().includes(query.toLowerCase())),[anomalies,query]);
+
+  if (page === "landing") return <main className="landing">
+    <nav className="topnav"><a className="brand" href="#"><span className="brand-mark">◈</span> LabLens</a><span className="nav-note">FINANCIAL INTELLIGENCE WORKSPACE</span><button className="nav-cta" onClick={()=>setPage("workspace")}>Open workspace <ArrowUpRight size={16}/></button></nav>
+    <section className="hero"><div className="hero-copy"><div className="eyebrow"><span className="pulse"/> FINANCIAL INTELLIGENCE WORKSPACE</div><h1>See the story<br/>behind every<br/><em>transaction.</em></h1><p>Understand financial activity, surface unusual patterns, and explore where your cash flow may be heading — all in one focused workspace.</p><div className="hero-actions"><button className="primary" onClick={()=>setPage("workspace")}>Start exploring <ArrowRight size={17}/></button><button className="secondary" onClick={useDemo}>Try demo dataset <FileSpreadsheet size={17}/></button></div><small>Interactive demo · Synthetic data · No bank connection required</small></div>
+      <div className="preview"><div className="preview-head"><span><i/> LABLENS / FINANCIAL OVERVIEW</span><b>DEMO PREVIEW</b></div><h3>Your finances, in focus.</h3><div className="preview-stats"><div><small>Cash flow trend</small><strong>+12.8%</strong><span>vs. previous period</span></div><div><small>Transactions</small><strong>1,284</strong><span>across 30 days</span></div></div><div className="preview-bars">{[38,52,44,65,56,76,68,91,82,100].map((v,i)=><i key={i} style={{height:v+"%"}}/>)}</div><div className="preview-alert"><CircleAlert size={19}/><div><b>Unusual activity detected</b><small>Review transactions that differ from normal patterns.</small></div><span>Review</span></div></div>
+    </section>
+    <section className="feature-section"><div><div className="eyebrow">BUILT FOR CLARITY</div><h2>From transaction records<br/>to clearer decisions.</h2><p>One workspace to understand financial activity without digging through spreadsheets.</p></div><div className="feature-grid"><article><Wallet/><h3>Monitor activity</h3><p>See income, expenses, net cash flow, and transaction patterns in one place.</p></article><article><ShieldCheck/><h3>Investigate anomalies</h3><p>Surface unusual transactions and review the evidence behind each flag.</p></article><article><TrendingUp/><h3>Explore financial trends</h3><p>Estimate short-term cash-flow direction and validate it against simple baselines.</p></article></div></section>
+    <section className="how"><div><div className="eyebrow">HOW IT WORKS</div><h2>Upload. Understand. Act.</h2></div><div className="steps"><p><b>01</b> Upload a transaction CSV</p><p><b>02</b> Review patterns and unusual activity</p><p><b>03</b> Explore trends and export findings</p></div></section>
+    <footer>LabLens · An analytical decision-support tool. An anomaly is not proof of fraud.</footer>
+  </main>;
+
+  return <div className="app-shell"><aside className="sidebar"><a className="brand" onClick={()=>setPage("landing")}><span className="brand-mark">◈</span> LabLens</a><div className="side-label">WORKSPACE</div>{["Overview","Anomaly investigation","Financial trends","Reports"].map((name,i)=><button key={name} className={tab===name?"side-link active":"side-link"} onClick={()=>setTab(name)}>{[LayoutDashboard,CircleAlert,TrendingUp,FileSpreadsheet].map((Icon,j)=>j===i?<Icon size={17} key={j}/>:null)}{name}</button>)}<div className="side-bottom"><div className="side-label">DATA SOURCE</div><div className="source-card"><FileSpreadsheet size={18}/><div><b>{fileName || "No dataset selected"}</b><small>{file ? "Ready for analysis" : "Upload or choose demo data"}</small></div></div><button className="side-link" onClick={()=>setPage("landing")}>← Back to landing</button></div></aside>
+    <main className="workspace"><header className="workspace-head"><div><div className="eyebrow">FINANCIAL WORKSPACE</div><h1>Transaction intelligence</h1><p>A clearer view of activity, irregularities, and cash-flow trends.</p></div><div className="head-actions"><span className="status"><i/> Workspace</span><label className="upload-btn"><FileUp size={16}/> Upload CSV<input type="file" accept=".csv,text/csv" onChange={e=>chooseFile(e.target.files?.[0])}/></label></div></header>
+      {error && <div className="error"><CircleAlert size={18}/>{error}<button onClick={()=>setError("")}><X size={16}/></button></div>}
+      {busy && <div className="busy"><span className="spinner"/>{busy}…</div>}
+      {!file && <section className="empty-state"><div className="empty-icon"><FileSpreadsheet size={27}/></div><h2>Choose a dataset to get started</h2><p>Your financial workspace stays empty until you upload your own records or explicitly load the synthetic demo.</p><div className="empty-actions"><label className="primary">Upload your CSV <input type="file" accept=".csv,text/csv" onChange={e=>chooseFile(e.target.files?.[0])}/></label><button className="secondary" onClick={useDemo}>Load demo CSV dataset</button></div><small>Required: a date/time column and a numeric signed amount column (income positive, expenses negative).</small></section>}
+      {file && <><section className="mapping"><div><b>Dataset mapping</b><small>Choose the date and signed amount fields from your CSV.</small></div><div className="mapping-fields"><label>Date column<select value={mapping?.date_col||""} onChange={e=>setMapping({...mapping,date_col:e.target.value})}>{(mapping?.date_candidates||[]).map(c=><option key={c}>{c}</option>)}</select></label><label>Signed amount<select value={mapping?.amount_col||""} onChange={e=>setMapping({...mapping,amount_col:e.target.value})}>{(mapping?.numeric_candidates||[]).map(c=><option key={c}>{c}</option>)}</select></label><button className="primary compact" onClick={loadOverview}>Analyze dataset <ArrowRight size={15}/></button></div></section>
+      <div className="tab-title">{tab}</div>
+      {tab==="Overview" && <>{overview ? <><div className="metrics"><Metric icon={Wallet} label="Total income" value={"Rp "+money(overview.income)}/><Metric icon={ArrowUpRight} label="Total expenses" value={"Rp "+money(overview.expenses)}/><Metric icon={Activity} label="Net cash flow" value={"Rp "+money(overview.net_cash_flow)}/><Metric icon={FileSpreadsheet} label="Transactions" value={money(overview.valid_transactions)}/></div><div className="panel"><div className="panel-head"><div><h3>Daily net cash flow</h3><small>{overview.start_date.slice(0,10)} — {overview.end_date.slice(0,10)}</small></div><span className="tag">HISTORICAL</span></div><div className="chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={overview.daily_cashflow}><defs><linearGradient id="cashfill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#315ee8" stopOpacity={.22}/><stop offset="95%" stopColor="#315ee8" stopOpacity={0}/></linearGradient></defs><CartesianGrid stroke="#edf0f5" vertical={false}/><XAxis dataKey="date" tick={{fontSize:11,fill:"#8a93a3"}} tickLine={false} axisLine={false} minTickGap={30}/><YAxis tick={{fontSize:11,fill:"#8a93a3"}} tickLine={false} axisLine={false}/><Tooltip/><Area dataKey="amount" stroke="#315ee8" fill="url(#cashfill)" strokeWidth={2} /></AreaChart></ResponsiveContainer></div></div></> : <EmptyPrompt title="Your financial overview is ready when you are" text="Analyze the selected dataset to calculate income, expenses, cash flow, and transaction activity." action="Analyze dataset" onClick={loadOverview}/>}</>}
+      {tab==="Anomaly investigation" && <div className="panel"><div className="panel-head"><div><h3>Transactions worth reviewing</h3><small>Isolation Forest surfaces unusual patterns; it does not determine fraud.</small></div></div><div className="control-row"><label>Expected share of unusual transactions<select value={contamination} onChange={e=>setContamination(e.target.value)}><option value=".01">1%</option><option value=".02">2%</option><option value=".03">3%</option><option value=".05">5%</option><option value=".1">10%</option></select></label><button className="primary compact" onClick={runAnomalies}>Analyze transactions</button></div>{anomalies && <><div className="metrics compact-metrics"><Metric label="Flagged for review" value={anomalies.flagged_count}/><Metric label="Share of transactions" value={(100*anomalies.flagged_count/anomalies.total_count).toFixed(1)+"%"}/></div><input className="search" placeholder="Search review queue…" value={query} onChange={e=>setQuery(e.target.value)}/><div className="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Status</th><th>Score</th></tr></thead><tbody>{filtered.map((r,i)=><tr key={i}><td>{r.date}</td><td>Rp {money(r.amount)}</td><td><span className="review-pill">Review</span></td><td>{Number(r.anomaly_score).toFixed(3)}</td></tr>)}</tbody></table></div></>}</div>}
+      {tab==="Financial trends" && <div className="panel"><div className="panel-head"><div><h3>Financial trend prediction</h3><small>Ridge regression with time and weekday effects, checked against simple baselines.</small></div></div><div className="control-row"><label>Trend<select value={metric} onChange={e=>setMetric(e.target.value)}>{["Net cash flow","Income","Expenses"].map(v=><option key={v}>{v}</option>)}</select></label><label>Forecast horizon<select value={horizon} onChange={e=>setHorizon(e.target.value)}>{[7,14,21,30].map(v=><option key={v}>{v} days</option>)}</select></label><button className="primary compact" onClick={runForecast}>Generate forecast</button></div>{forecast && <><div className="metrics compact-metrics"><Metric label="Trend model MAE" value={"Rp "+money(forecast.metrics.trend_mae)}/><Metric label="Last-day baseline MAE" value={"Rp "+money(forecast.metrics.naive_mae)}/><Metric label="Weekly baseline MAE" value={"Rp "+money(forecast.metrics.seasonal_mae)}/></div><div className={forecast.metrics.trend_mae<Math.min(forecast.metrics.naive_mae,forecast.metrics.seasonal_mae)?"notice success":"notice"}>{forecast.metrics.trend_mae<Math.min(forecast.metrics.naive_mae,forecast.metrics.seasonal_mae)?"Trend model outperformed the best baseline on the holdout period.":"Trend model did not outperform the best simple baseline. Treat the estimate as low-confidence."}</div><div className="table-wrap"><table><thead><tr><th>Date</th><th>Predicted amount</th></tr></thead><tbody>{forecast.future.map(r=><tr key={r.date}><td>{r.date}</td><td>Rp {money(r.predicted_amount)}</td></tr>)}</tbody></table></div></>}</div>}
+      {tab==="Reports" && <div className="panel"><div className="panel-head"><div><h3>Financial review summary</h3><small>Export a concise review of the selected dataset.</small></div></div>{overview ? <><p className="report-copy">Dataset: <b>{fileName}</b><br/>Valid transactions: {overview.valid_transactions}<br/>Total income: Rp {money(overview.income)}<br/>Total expenses: Rp {money(overview.expenses)}<br/>Net cash flow: Rp {money(overview.net_cash_flow)}<br/>Flagged for review: {anomalies?.flagged_count ?? "Not analyzed"}</p><button className="primary compact" onClick={downloadReport}>Download review report</button></> : <EmptyPrompt title="No report yet" text="Analyze the dataset first to prepare the financial review summary." action="Analyze dataset" onClick={loadOverview}/>}</div>}</>}
+    </main></div>;
+}
+
+function Metric({icon:Icon,label,value}) { return <article className="metric-card">{Icon&&<span className="metric-icon"><Icon size={17}/></span>}<small>{label}</small><strong>{value}</strong></article>; }
+function EmptyPrompt({title,text,action,onClick}) { return <div className="empty-prompt"><Sparkles size={23}/><h3>{title}</h3><p>{text}</p><button className="primary compact" onClick={onClick}>{action}</button></div>; }
+
+export default App;
