@@ -1,47 +1,13 @@
 import hashlib
 
-import numpy as np
-import pandas as pd
-import plotly.express as px
-import streamlit as st
-from sklearn.ensemble import IsolationForest, RandomForestRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 
+from components.theme import apply_theme
+from core.insights import generate_insights
+from core.profiling import build_quality_table, dataset_summary, numeric_columns
+
 st.set_page_config(page_title="LabLens · Research Workspace", page_icon="🔬", layout="wide")
-
-# LabLens visual system: restrained, light, modern research workspace.
-st.markdown("""
-<style>
-  :root { --ll-ink: #0f172a; --ll-muted: #64748b; --ll-blue: #2563eb; }
-  .stApp { background: #f8fafc; color: var(--ll-ink); }
-  [data-testid="stHeader"] { background: rgba(248,250,252,.88); }
-  [data-testid="stSidebar"] { background: #ffffff; border-right: 1px solid #e2e8f0; }
-  [data-testid="stSidebar"] .block-container { padding-top: 1.5rem; }
-  [data-testid="stMetric"] {
-    background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px;
-    padding: 16px 18px; box-shadow: 0 1px 2px rgba(15,23,42,.03);
-  }
-  [data-testid="stMetricLabel"] { color: #64748b; }
-  [data-testid="stTabs"] button { font-weight: 600; }
-  [data-testid="stDataFrame"], [data-testid="stPlotlyChart"] {
-    border-radius: 12px; overflow: hidden;
-  }
-  div.stButton > button, div.stDownloadButton > button {
-    border-radius: 9px; font-weight: 600; min-height: 2.6rem;
-  }
-  div[data-testid="stAlert"] { border-radius: 10px; }
-  h1, h2, h3 { letter-spacing: -0.025em; }
-  .ll-eyebrow { color: #2563eb; font-size: .75rem; font-weight: 750;
-    letter-spacing: .11em; text-transform: uppercase; margin-bottom: .35rem; }
-  .ll-subtitle { color: #64748b; font-size: 1rem; margin-top: -.5rem; }
-  .ll-panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px;
-    padding: 1.1rem 1.25rem; margin: .5rem 0 1rem; }
-</style>
-""", unsafe_allow_html=True)
-
-st.markdown('<div class="ll-eyebrow">EXPERIMENTAL DATA WORKSPACE</div>', unsafe_allow_html=True)
-st.title("LabLens")
-st.markdown('<div class="ll-subtitle">Understand your data. Discover what matters.</div>', unsafe_allow_html=True)
+apply_theme()
 
 with st.sidebar:
     st.markdown("## 🔬 LabLens")
@@ -96,7 +62,7 @@ if st.session_state.get("dataset_signature") != dataset_signature:
         st.session_state.pop(key, None)
     st.session_state["dataset_signature"] = dataset_signature
 
-numeric = df.select_dtypes(include=np.number).columns.tolist()
+numeric = numeric_columns(df)
 
 
 def looks_like_identifier(column: str, values: pd.Series) -> bool:
@@ -133,8 +99,8 @@ st.markdown(
     f' &nbsp;·&nbsp; {len(df.columns):,} variables</span></div>',
     unsafe_allow_html=True,
 )
-overview, visuals, detection, correlation, forecasting, report_tab = st.tabs(
-    ["Overview", "Data explorer", "Anomaly detection", "Correlation", "Predictive analysis", "Reports"]
+overview, visuals, detection, correlation, insights_tab, forecasting, report_tab = st.tabs(
+    ["Overview", "Data explorer", "Anomaly detection", "Correlation", "Insight Engine", "Predictive analysis", "Reports"]
 )
 
 with overview:
@@ -146,13 +112,12 @@ with overview:
     c.metric("Missing cells", f"{int(df.isna().sum().sum()):,}")
     d.metric("Numeric columns", len(numeric))
 
-    quality = pd.DataFrame({
-        "Column": df.columns,
-        "Type": [str(df[x].dtype) for x in df.columns],
-        "Missing": [int(df[x].isna().sum()) for x in df.columns],
-        "Missing (%)": [round(float(df[x].isna().mean() * 100), 2) for x in df.columns],
-        "Unique": [int(df[x].nunique()) for x in df.columns],
-    })
+    summary = dataset_summary(df)
+    e, f, g = st.columns(3)
+    e.metric("Missing data", f"{summary['missing_percent']:.1f}%")
+    f.metric("Duplicate rows", f"{summary['duplicate_rows']:,}")
+    g.metric("Data dimensions", f"{summary['rows']:,} × {summary['columns']:,}")
+    quality = build_quality_table(df)
     st.subheader("Column quality")
     st.dataframe(quality, use_container_width=True, hide_index=True)
     st.subheader("Data preview")
@@ -323,6 +288,29 @@ with correlation:
                 "Pairwise missing values are excluded."
             )
 
+
+with insights_tab:
+    st.subheader("Insight Engine")
+    st.write("Evidence-based observations generated from the current dataset. These findings are descriptive prompts for review, not scientific conclusions.")
+    current_anomaly_result = st.session_state.get("result")
+    if current_anomaly_result is not None and len(current_anomaly_result) != len(df):
+        current_anomaly_result = None
+    findings = generate_insights(df, current_anomaly_result)
+    st.caption(f"{len(findings)} finding(s) generated from the active dataset.")
+    for finding in findings:
+        with st.container(border=True):
+            label = finding["category"]
+            title = finding["title"]
+            if finding["level"] == "warning":
+                st.warning(f"**{label} · {title}**")
+            elif finding["level"] == "success":
+                st.success(f"**{label} · {title}**")
+            else:
+                st.info(f"**{label} · {title}**")
+            st.write(finding["detail"])
+            st.caption(f"Evidence: {finding['evidence']}")
+    st.caption("Insight generation uses deterministic data checks and descriptive statistics. It does not infer causality or replace domain expertise.")
+
 with forecasting:
     st.subheader("Time-series forecasting")
     st.write(
@@ -362,6 +350,7 @@ with forecasting:
         )
 
         if st.button("Run forecasting", type="primary"):
+            st.session_state.pop("forecast_result", None)
             work = df.copy()
             time_is_datetime = time_column != "Use current row order"
             if time_is_datetime:
