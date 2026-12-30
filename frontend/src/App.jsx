@@ -4,7 +4,7 @@ import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YA
 
 const API = import.meta.env.VITE_API_URL || "http://localhost:8000";
 const money = (n) => new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(n ?? 0);
-const demoRows = (() => {
+function makeDemoCsv() {
   const rows = [["date","amount","category","description"]];
   let seed = 17;
   const rand = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
@@ -22,7 +22,7 @@ const demoRows = (() => {
     rows.push([date, amount, "Other", "Synthetic unusual demo entry"]);
   });
   return rows.map(r => r.join(",")).join("\n");
-})();
+}
 
 async function postFile(path, file, fields = {}) {
   const form = new FormData(); form.append("file", file);
@@ -62,7 +62,7 @@ function App() {
     finally { setBusy(""); }
   }
   async function useDemo() {
-    const demo = new File([demoRows], "lablens_demo_transactions.csv", {type:"text/csv"});
+    const demo = new File([makeDemoCsv()], "lablens_demo_transactions.csv", {type:"text/csv"});
     await chooseFile(demo);
   }
   async function loadOverview() {
