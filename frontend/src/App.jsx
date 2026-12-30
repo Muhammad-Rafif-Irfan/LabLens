@@ -52,10 +52,11 @@ function App() {
 
   async function chooseFile(nextFile) {
     if (!nextFile) return;
-    setError(""); setBusy("Reading CSV"); setFile(nextFile); setFileName(nextFile.name);
-    setOverview(null); setAnomalies(null); setForecast(null);
+    setError(""); setBusy("Reading CSV");
     try {
       const result = await postFile("/api/inspect", nextFile);
+      setFile(nextFile); setFileName(nextFile.name);
+      setOverview(null); setAnomalies(null); setForecast(null);
       setMapping({date_col:result.date_col, amount_col:result.amount_col, date_candidates:result.date_candidates, numeric_candidates:result.numeric_candidates});
       setPage("workspace");
     } catch(e) { setError(e.message); }
@@ -93,6 +94,8 @@ function App() {
 
   if (page === "landing") return <main className="landing">
     <nav className="topnav"><a className="brand" href="#"><span className="brand-mark">◈</span> LabLens</a><span className="nav-note">FINANCIAL INTELLIGENCE WORKSPACE</span><button className="nav-cta" onClick={()=>setPage("workspace")}>Open workspace <ArrowUpRight size={16}/></button></nav>
+    {error && <div className="error"><CircleAlert size={18}/>{error}<button onClick={()=>setError("")}><X size={16}/></button></div>}
+    {busy && <div className="busy"><span className="spinner"/>{busy}…</div>}
     <section className="hero"><div className="hero-copy"><div className="eyebrow"><span className="pulse"/> FINANCIAL INTELLIGENCE WORKSPACE</div><h1>See the story<br/>behind every<br/><em>transaction.</em></h1><p>Understand financial activity, surface unusual patterns, and explore where your cash flow may be heading — all in one focused workspace.</p><div className="hero-actions"><button className="primary" onClick={()=>setPage("workspace")}>Start exploring <ArrowRight size={17}/></button><button className="secondary" onClick={useDemo}>Try demo dataset <FileSpreadsheet size={17}/></button></div><small>Interactive demo · Synthetic data · No bank connection required</small></div>
       <div className="preview"><div className="preview-head"><span><i/> LABLENS / FINANCIAL OVERVIEW</span><b>DEMO PREVIEW</b></div><h3>Your finances, in focus.</h3><div className="preview-stats"><div><small>Cash flow trend</small><strong>+12.8%</strong><span>vs. previous period</span></div><div><small>Transactions</small><strong>1,284</strong><span>across 30 days</span></div></div><div className="preview-bars">{[38,52,44,65,56,76,68,91,82,100].map((v,i)=><i key={i} style={{height:v+"%"}}/>)}</div><div className="preview-alert"><CircleAlert size={19}/><div><b>Unusual activity detected</b><small>Review transactions that differ from normal patterns.</small></div><span>Review</span></div></div>
     </section>
