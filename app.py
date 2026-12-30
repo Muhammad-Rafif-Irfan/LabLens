@@ -223,7 +223,6 @@ with visuals:
                     st.plotly_chart(
                         px.scatter(
                             scatter_data, x=x_col, y=y_col,
-                            trendline="ols" if len(scatter_data) >= 3 else None,
                             opacity=0.72,
                             title=f"{y_col} vs {x_col}",
                             color_discrete_sequence=["#2563eb"],
