@@ -596,6 +596,17 @@ with report_tab:
         f"- Numeric columns: {len(numeric)}",
         f"- Missing cells: {int(df.isna().sum().sum())}",
     ]
+    findings_for_report = generate_insights(
+        df,
+        result if result is not None and len(result) == len(df) else None,
+    )
+    lines.append("")
+    lines.append("## Evidence-based insights")
+    for finding in findings_for_report:
+        lines.append(
+            f"- [{finding['category']}] {finding['title']}: "
+            f"{finding['detail']} Evidence: {finding['evidence']}."
+        )
     if result is not None and len(result) == len(df):
         anomaly_count = int((result["Anomaly status"] == "Potential anomaly").sum())
         lines += [
