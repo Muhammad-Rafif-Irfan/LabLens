@@ -126,6 +126,43 @@ with overview:
     f.metric("Duplicate rows", f"{summary['duplicate_rows']:,}")
     g.metric("Data dimensions", f"{summary['rows']:,} × {summary['columns']:,}")
     quality = build_quality_table(df)
+    st.subheader("Data health")
+    health_left, health_right = st.columns([1, 1.5])
+    with health_left:
+        health_data = pd.DataFrame({
+            "Status": ["Present", "Missing"],
+            "Cells": [
+                int(df.size - df.isna().sum().sum()),
+                int(df.isna().sum().sum()),
+            ],
+        })
+        st.plotly_chart(
+            px.pie(
+                health_data,
+                names="Status",
+                values="Cells",
+                hole=0.68,
+                title="Cell completeness",
+                color="Status",
+                color_discrete_map={"Present": "#2563eb", "Missing": "#f59e0b"},
+            ),
+            use_container_width=True,
+        )
+    with health_right:
+        st.markdown("#### Dataset quality by variable")
+        quality_chart = quality.sort_values("Missing (%)", ascending=True).tail(12)
+        st.plotly_chart(
+            px.bar(
+                quality_chart,
+                x="Missing (%)",
+                y="Column",
+                orientation="h",
+                title="Missing values by column",
+                text="Missing (%)",
+                color_discrete_sequence=["#2563eb"],
+            ).update_layout(showlegend=False, yaxis_title="", xaxis_title="Missing values (%)"),
+            use_container_width=True,
+        )
     st.subheader("Column quality")
     st.dataframe(quality, use_container_width=True, hide_index=True)
     st.subheader("Data preview")
@@ -135,33 +172,70 @@ with overview:
         st.dataframe(df[numeric].describe().T, use_container_width=True)
 
 with visuals:
+    st.subheader("Explore your measurements")
+    st.caption("Inspect distribution, spread, and pairwise relationships in the selected variables.")
     if not numeric:
         st.warning("No numeric columns found.")
     else:
-        col = st.selectbox("Numeric column", numeric)
+        col = st.selectbox("Measurement variable", numeric, key="explorer_variable")
         plot_data = df[[col]].replace([np.inf, -np.inf], np.nan).dropna()
         if plot_data.empty:
             st.warning("This column has no finite numeric values to visualize.")
         else:
+            values = plot_data[col]
+            q1, median, q3 = values.quantile([0.25, 0.5, 0.75])
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Mean", f"{values.mean():.4g}")
+            m2.metric("Median", f"{median:.4g}")
+            m3.metric("Std. deviation", f"{values.std():.4g}")
+            m4.metric("IQR", f"{(q3 - q1):.4g}")
             left, right = st.columns(2)
             left.plotly_chart(
-                px.histogram(plot_data, x=col, nbins=30, title=f"Distribution: {col}"),
+                px.histogram(
+                    plot_data, x=col, nbins=35, marginal="rug",
+                    title=f"Distribution of {col}",
+                    color_discrete_sequence=["#2563eb"],
+                ).update_layout(yaxis_title="Observations", xaxis_title=col),
                 use_container_width=True,
             )
             right.plotly_chart(
-                px.box(plot_data, y=col, title=f"Spread: {col}"),
+                px.violin(
+                    plot_data, y=col, box=True, points="outliers",
+                    title=f"Spread and density of {col}",
+                    color_discrete_sequence=["#0f766e"],
+                ).update_layout(yaxis_title=col, xaxis_title=""),
                 use_container_width=True,
             )
+        st.divider()
+        st.markdown("#### Relationship explorer")
         if len(numeric) >= 2:
-            x = st.selectbox("X axis", numeric, index=0)
-            y = st.selectbox("Y axis", numeric, index=1)
-            if x != y:
-                scatter_data = df[[x, y]].replace([np.inf, -np.inf], np.nan).dropna()
-                if not scatter_data.empty:
+            x, y = st.columns(2)
+            x_col = x.selectbox("Horizontal axis", numeric, index=0, key="explorer_x")
+            y_default = 1 if len(numeric) > 1 else 0
+            y_col = y.selectbox("Vertical axis", numeric, index=y_default, key="explorer_y")
+            if x_col == y_col:
+                st.info("Choose two different variables to inspect their relationship.")
+            else:
+                scatter_data = df[[x_col, y_col]].replace([np.inf, -np.inf], np.nan).dropna()
+                if len(scatter_data) < 2:
+                    st.warning("Not enough paired finite observations for a scatter plot.")
+                else:
                     st.plotly_chart(
-                        px.scatter(scatter_data, x=x, y=y, title=f"{y} vs {x}"),
+                        px.scatter(
+                            scatter_data, x=x_col, y=y_col,
+                            trendline="ols" if len(scatter_data) >= 3 else None,
+                            opacity=0.72,
+                            title=f"{y_col} vs {x_col}",
+                            color_discrete_sequence=["#2563eb"],
+                        ),
                         use_container_width=True,
                     )
+                    st.caption(
+                        f"{len(scatter_data):,} paired observations shown. "
+                        "The fitted line is descriptive and does not establish causation."
+                    )
+        else:
+            st.info("Add at least two numeric variables to explore relationships.")
 
 with detection:
     st.write(
