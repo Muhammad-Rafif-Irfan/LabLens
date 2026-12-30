@@ -1,0 +1,54 @@
+from fastapi.testclient import TestClient
+import pandas as pd
+
+from backend.main import app
+
+client = TestClient(app)
+
+
+def csv_payload(days=60):
+    rows = ["date,amount,category"]
+    start = pd.Timestamp("2026-01-01")
+    for i in range(days):
+        rows.append(f"{(start + pd.Timedelta(days=i)).date()},{1000 + i * 5},Sales")
+        rows.append(f"{(start + pd.Timedelta(days=i)).date()},-450,Operations")
+    return "\n".join(rows).encode()
+
+
+def upload(path, **fields):
+    return client.post(path, files={"file": ("transactions.csv", csv_payload(), "text/csv")}, data=fields)
+
+
+def test_health():
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+
+
+def test_inspect_detects_columns():
+    body = upload("/api/inspect").json()
+    assert body["date_col"] == "date"
+    assert body["amount_col"] == "amount"
+
+
+def test_overview_accepts_multipart_mapping():
+    response = upload("/api/overview", date_col="date", amount_col="amount")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["valid_transactions"] == 120
+    assert body["income"] > 0 and body["expenses"] > 0
+    assert len(body["daily_cashflow"]) == 60
+
+
+def test_anomalies_accepts_multipart_fields():
+    response = upload("/api/anomalies", date_col="date", amount_col="amount", contamination="0.02")
+    assert response.status_code == 200
+    assert response.json()["total_count"] == 120
+
+
+def test_forecast_accepts_multipart_fields():
+    response = upload("/api/forecast", date_col="date", amount_col="amount", metric="Net cash flow", horizon="7")
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["future"]) == 7
+    assert "trend_mae" in body["metrics"]
