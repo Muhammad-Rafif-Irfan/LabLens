@@ -74,8 +74,8 @@ async def inspect_csv(
 @app.post("/api/overview")
 async def overview(
     file: UploadFile = File(...),
-    date_col: str = "",
-    amount_col: str = "",
+    date_col: str = Form(...),
+    amount_col: str = Form(...),
 ):
     frame = read_csv(await file.read())
     data = prepare(frame, date_col, amount_col)
