@@ -37,7 +37,7 @@ On Windows PowerShell, activate the environment with:
 
 ## Sample dataset
 
-Use the sample file at `data/sample_experiment.csv` to try the application. It is designed for general data exploration and anomaly detection; it is not a meaningful time-series dataset. Upload an ordered time-series dataset to test forecasting.
+Two sample files are included:\n\n- `data/sample_experiment.csv` for general data exploration and anomaly detection.\n- `data/sample_timeseries.csv` for correlation analysis and time-series forecasting. It contains synthetic daily measurements for demonstration, not real scientific observations.
 
 ## Methodology and limitations
 
