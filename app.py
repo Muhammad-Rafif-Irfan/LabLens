@@ -5,708 +5,296 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
-from sklearn.ensemble import IsolationForest, RandomForestRegressor
-from sklearn.metrics import mean_absolute_error, mean_squared_error
+from sklearn.ensemble import IsolationForest
 
 from components.theme import apply_theme
-from core.insights import generate_insights
-from core.profiling import build_quality_table, dataset_summary, numeric_columns
+from core.finance import forecast_daily_trend, prepare_transactions, transaction_features
 
-st.set_page_config(page_title="LabLens · Research Workspace", page_icon="🔬", layout="wide")
+st.set_page_config(page_title="LabLens | Financial Intelligence", page_icon="◈", layout="wide")
 apply_theme()
 
-st.markdown('<div class="ll-eyebrow">EXPERIMENTAL DATA WORKSPACE</div>', unsafe_allow_html=True)
-st.title("LabLens")
-st.markdown('<div class="ll-subtitle">Understand your data. Discover what matters.</div>', unsafe_allow_html=True)
-with st.sidebar:
-    st.markdown("## 🔬 LabLens")
-    st.caption("Research analytics workspace")
-    st.divider()
-    st.header("Your dataset")
-    uploaded = st.file_uploader("Upload CSV", type=["csv"])
-    contamination = st.slider("Expected anomaly proportion", 0.01, 0.20, 0.05, 0.01)
-    seed = st.number_input("Random seed", 0, 9999, 42)
 
-if uploaded is None:
-    st.info("Upload a CSV file or load one of the sample datasets.")
-    sample_left, sample_right = st.columns(2)
-    if sample_left.button("Load experiment sample", type="primary"):
-        st.session_state["df"] = pd.read_csv("data/sample_experiment.csv")
-        st.session_state["source"] = "sample_experiment.csv"
-    elif sample_right.button("Load time-series sample"):
-        st.session_state["df"] = pd.read_csv("data/sample_timeseries.csv")
-        st.session_state["source"] = "sample_timeseries.csv"
-    elif "df" not in st.session_state:
-        st.markdown("### What you can do")
-        st.markdown(
-            "- **Profile:** inspect data types, missing values, and descriptive statistics.\n"
-            "- **Visualize:** explore distributions and relationships.\n"
-            "- **Detect:** flag unusual observations with Isolation Forest.\n"
-            "- **Correlate:** inspect linear and rank-based relationships.\n"
-            "- **Forecast:** estimate future values in ordered time-series data.\n"
-            "- **Report:** export an analysis summary and annotated CSV."
-        )
-        st.stop()
-else:
-    try:
-        uploaded_bytes = uploaded.getvalue()
-        st.session_state["df"] = pd.read_csv(pd.io.common.BytesIO(uploaded_bytes))
-        st.session_state["source"] = uploaded.name
-    except Exception as exc:
-        st.error(f"Could not read CSV: {exc}")
-        st.stop()
+def make_demo_data():
+    rng = np.random.default_rng(17)
+    dates = pd.date_range("2026-01-01", periods=150, freq="D")
+    rows = []
+    counter = 1
+    for day in dates:
+        count = int(rng.integers(5, 15))
+        for _ in range(count):
+            kind = rng.choice(["Income", "Expense"], p=[0.28, 0.72])
+            if kind == "Income":
+                amount = float(rng.lognormal(12.0, 0.48))
+            else:
+                amount = -float(rng.lognormal(11.1, 0.55))
+            amount *= 1.0 + 0.10 * np.sin(day.dayofyear / 20)
+            stamp = day + pd.Timedelta(minutes=int(rng.integers(7 * 60, 22 * 60)))
+            rows.append({
+                "transaction_id": f"TX-{counter:05d}",
+                "date": stamp,
+                "amount": round(amount, 2),
+                "type": kind,
+                "category": rng.choice(["Sales", "Supplies", "Operations", "Payroll", "Services"]),
+                "description": "Demo transaction",
+            })
+            counter += 1
+    # A few deliberately unusual records for demonstration, not real fraud labels.
+    for amount, offset in [(12500000, 44), (-9800000, 91), (18500000, 127)]:
+        rows.append({
+            "transaction_id": f"TX-{counter:05d}",
+            "date": dates[offset] + pd.Timedelta(hours=2),
+            "amount": amount,
+            "type": "Unusual demo entry",
+            "category": "Other",
+            "description": "Synthetic outlier for demonstration",
+        })
+        counter += 1
+    return pd.DataFrame(rows)
 
-df = st.session_state["df"]
-source = st.session_state["source"]
-if df.empty:
-    st.error("The dataset is empty.")
+
+def money(value):
+    return f"Rp{value:,.0f}"
+
+
+def landing():
+    st.markdown('<div class="ll-landing">', unsafe_allow_html=True)
+    left, right = st.columns([1.08, 0.92], gap="large", vertical_alignment="center")
+    with left:
+        st.markdown('<div class="ll-eyebrow">FINANCIAL INTELLIGENCE WORKSPACE</div>', unsafe_allow_html=True)
+        st.markdown('<div class="ll-hero">See the story<br>behind every<br><span>transaction.</span></div>', unsafe_allow_html=True)
+        st.markdown('<div class="ll-hero-copy">LabLens helps small businesses and finance teams review transaction activity, spot unusual patterns, and understand where their cash flow may be heading.</div>', unsafe_allow_html=True)
+        if st.button("Start demo  →", type="primary", use_container_width=False):
+            st.session_state["page"] = "workspace"
+            st.session_state["demo_data"] = make_demo_data()
+            st.rerun()
+        st.caption("Interactive demo · Synthetic transaction data · No bank connection required")
+    with right:
+        st.markdown("""
+        <div class="ll-preview">
+          <div class="ll-preview-top"><span class="ll-dot"></span><span>LABLENS / FINANCIAL OVERVIEW</span><span class="ll-live">DEMO</span></div>
+          <div class="ll-preview-title">Your finances, in focus.</div>
+          <div class="ll-preview-metrics"><div><small>Cash flow</small><b>+12.8%</b><em>vs. previous period</em></div><div><small>Transactions reviewed</small><b>1,284</b><em>across 30 days</em></div></div>
+          <div class="ll-preview-chart"><div class="ll-chart-bars"><i style="height:38%"></i><i style="height:52%"></i><i style="height:44%"></i><i style="height:65%"></i><i style="height:56%"></i><i style="height:76%"></i><i style="height:68%"></i><i style="height:91%"></i><i style="height:82%"></i><i style="height:100%"></i></div><div class="ll-chart-labels"><span>W1</span><span>W2</span><span>W3</span><span>W4</span></div></div>
+          <div class="ll-preview-alert"><span>◉</span><div><b>Unusual activity detected</b><small>Review transactions that differ from normal patterns.</small></div><strong>Review</strong></div>
+        </div>
+        """, unsafe_allow_html=True)
+    st.markdown("</div>", unsafe_allow_html=True)
+    st.markdown('<div class="ll-section-head"><div class="ll-eyebrow">BUILT FOR CLARITY</div><h2>From transaction records to clearer decisions.</h2><p>One focused workspace to understand financial activity without digging through spreadsheets.</p></div>', unsafe_allow_html=True)
+    a, b, c = st.columns(3)
+    with a:
+        st.markdown('<div class="ll-feature"><div class="ll-feature-icon">↗</div><h3>Monitor activity</h3><p>See income, expenses, net cash flow, and transaction patterns in one place.</p></div>', unsafe_allow_html=True)
+    with b:
+        st.markdown('<div class="ll-feature"><div class="ll-feature-icon">◎</div><h3>Investigate anomalies</h3><p>Surface unusual transactions and review the evidence behind each flag.</p></div>', unsafe_allow_html=True)
+    with c:
+        st.markdown('<div class="ll-feature"><div class="ll-feature-icon">⌁</div><h3>Explore financial trends</h3><p>Estimate short-term cash-flow direction and compare forecasts with simple baselines.</p></div>', unsafe_allow_html=True)
+    st.markdown('<div class="ll-method"><div><div class="ll-eyebrow">HOW IT WORKS</div><h2>Upload. Understand. Act.</h2></div><div class="ll-steps"><span><b>01</b> Upload a transaction CSV</span><span><b>02</b> Review patterns and unusual activity</span><span><b>03</b> Explore trends and export findings</span></div></div>', unsafe_allow_html=True)
+    st.caption("LabLens is an analytical decision-support tool. An anomaly is not proof of fraud, and forecasts are estimates rather than financial advice.")
+
+
+if "page" not in st.session_state:
+    st.session_state["page"] = "landing"
+
+if st.session_state["page"] == "landing":
+    landing()
     st.stop()
 
-dataset_signature = hashlib.sha256(
-    pd.util.hash_pandas_object(df, index=True).values.tobytes()
-    + "|".join(map(str, df.columns)).encode("utf-8")
-).hexdigest()
-if st.session_state.get("dataset_signature") != dataset_signature:
-    for key in ("result", "analysis_config", "forecast_result"):
+with st.sidebar:
+    st.markdown("## ◈ LabLens")
+    st.caption("Financial intelligence")
+    if st.button("← Back to landing", use_container_width=True):
+        st.session_state["page"] = "landing"
+        st.rerun()
+    st.divider()
+    uploaded = st.file_uploader("Upload transaction CSV", type=["csv"])
+    st.caption("Expected fields: transaction date and signed transaction amount.")
+    if uploaded is not None:
+        try:
+            st.session_state["finance_raw"] = pd.read_csv(uploaded)
+            st.session_state["finance_source"] = uploaded.name
+        except Exception as exc:
+            st.error(f"Could not read CSV: {exc}")
+    elif "finance_raw" not in st.session_state and "demo_data" in st.session_state:
+        st.session_state["finance_raw"] = st.session_state["demo_data"]
+        st.session_state["finance_source"] = "LabLens synthetic demo"
+    st.divider()
+    st.caption("Demo data is synthetic. Replace it with your own CSV to explore your records.")
+
+raw = st.session_state.get("finance_raw")
+if raw is None:
+    st.title("Financial workspace")
+    st.info("Upload a transaction CSV, or return to the landing page and select Start demo.")
+    st.stop()
+
+st.markdown('<div class="ll-eyebrow">FINANCIAL WORKSPACE</div>', unsafe_allow_html=True)
+st.title("Transaction intelligence")
+st.markdown('<div class="ll-subtitle">A clearer view of activity, irregularities, and cash-flow trends.</div>', unsafe_allow_html=True)
+
+date_candidates = []
+for col in raw.columns:
+    parsed = pd.to_datetime(raw[col], errors="coerce")
+    if parsed.notna().mean() >= 0.7 and parsed.nunique() >= 3:
+        date_candidates.append(col)
+numeric_candidates = raw.select_dtypes(include=np.number).columns.tolist()
+if not date_candidates or not numeric_candidates:
+    st.error("The CSV needs a date/time column and a numeric transaction amount column.")
+    st.write("Available columns:", list(raw.columns))
+    st.stop()
+
+with st.expander("Dataset mapping", expanded=False):
+    c1, c2 = st.columns(2)
+    date_col = c1.selectbox("Transaction date", date_candidates, index=0)
+    amount_default = next((i for i, col in enumerate(numeric_candidates) if any(k in str(col).lower() for k in ["amount", "value", "total", "nominal", "transaction"])), 0)
+    amount_col = c2.selectbox("Signed transaction amount", numeric_candidates, index=amount_default, help="Use positive values for income and negative values for expenses.")
+    st.caption("If your CSV stores income and expenses in separate columns, combine them into one signed amount column first.")
+
+data = prepare_transactions(raw, date_col, amount_col)
+if len(data) < 10:
+    st.error("At least 10 valid dated transactions are needed.")
+    st.stop()
+
+signature = hashlib.sha256(pd.util.hash_pandas_object(data[["_date", "_amount"]], index=True).values.tobytes()).hexdigest()
+if st.session_state.get("finance_signature") != signature:
+    for key in ["finance_anomalies", "finance_forecast"]:
         st.session_state.pop(key, None)
-    st.session_state["dataset_signature"] = dataset_signature
+    st.session_state["finance_signature"] = signature
 
-numeric = numeric_columns(df)
+positive = data.loc[data["_amount"] > 0, "_amount"].sum()
+negative = abs(data.loc[data["_amount"] < 0, "_amount"].sum())
+net = positive - negative
+daily_net = data.set_index("_date")["_amount"].resample("D").sum()
 
-
-def looks_like_identifier(column: str, values: pd.Series) -> bool:
-    """Suggest excluding ID-like columns from the default feature selection."""
-    name = str(column).strip().lower().replace("-", "_").replace(" ", "_")
-    named_as_id = (
-        name in {"id", "index", "trial", "row", "record"}
-        or name.endswith(("_id", "_index", "_number", "_no"))
-        or name.startswith(("id_", "index_", "trial_"))
-    )
-    non_missing = values.dropna()
-    mostly_unique = (
-        len(non_missing) >= 10
-        and non_missing.nunique() / len(non_missing) >= 0.9
-    )
-    sequential = (
-        len(non_missing) >= 10
-        and pd.api.types.is_numeric_dtype(non_missing)
-        and non_missing.is_monotonic_increasing
-        and non_missing.nunique() == len(non_missing)
-    )
-    return named_as_id or (mostly_unique and sequential)
-
-
-suggested_features = [
-    col for col in numeric if not looks_like_identifier(col, df[col])
-]
-if not suggested_features:
-    suggested_features = numeric.copy()
-
-st.markdown(
-    f'<div class="ll-panel"><div class="ll-eyebrow">ACTIVE DATASET</div>'
-    f'<strong>{source}</strong><span style="color:#64748b"> &nbsp;·&nbsp; {len(df):,} observations'
-    f' &nbsp;·&nbsp; {len(df.columns):,} variables</span></div>',
-    unsafe_allow_html=True,
-)
-overview, visuals, detection, correlation, insights_tab, forecasting, report_tab = st.tabs(
-    ["Overview", "Data explorer", "Anomaly detection", "Correlation", "Insight Engine", "Predictive analysis", "Reports"]
+overview, anomaly_tab, trend_tab, transactions_tab, report_tab = st.tabs(
+    ["Overview", "Anomaly investigation", "Financial trends", "Transactions", "Reports"]
 )
 
 with overview:
-    st.markdown("### Workspace overview")
-    st.caption("A quick read of dataset size, structure, and completeness.")
-    a, b, c, d = st.columns(4)
-    a.metric("Rows", f"{len(df):,}")
-    b.metric("Columns", f"{len(df.columns):,}")
-    c.metric("Missing cells", f"{int(df.isna().sum().sum()):,}")
-    d.metric("Numeric columns", len(numeric))
+    st.markdown("### Financial snapshot")
+    st.caption(f"{st.session_state.get('finance_source', 'Uploaded dataset')} · {len(data):,} valid transactions · {data['_date'].min():%d %b %Y} – {data['_date'].max():%d %b %Y}")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Total income", money(positive))
+    m2.metric("Total expenses", money(negative))
+    m3.metric("Net cash flow", money(net), delta=f"{net / positive * 100:.1f}% of income" if positive else None)
+    m4.metric("Transactions", f"{len(data):,}")
+    st.markdown("#### Cash-flow activity")
+    cash = daily_net.rename("Net cash flow").reset_index()
+    st.plotly_chart(px.area(cash, x="_date", y="Net cash flow", title="Daily net cash flow", color_discrete_sequence=["#2563eb"]).update_layout(xaxis_title="", yaxis_title="Amount (currency units)", showlegend=False), use_container_width=True)
+    left, right = st.columns(2)
+    with left:
+        st.markdown("#### Income vs. expenses")
+        flow = pd.DataFrame({"Type": ["Income", "Expenses"], "Amount": [positive, negative]})
+        st.plotly_chart(px.bar(flow, x="Type", y="Amount", color="Type", color_discrete_map={"Income": "#0f9f78", "Expenses": "#e59a35"}).update_layout(showlegend=False, xaxis_title="", yaxis_title="Amount"), use_container_width=True)
+    with right:
+        st.markdown("#### Transaction activity")
+        activity = data.assign(day=data["_date"].dt.floor("D")).groupby("day").size().rename("Transactions").reset_index()
+        st.plotly_chart(px.line(activity, x="day", y="Transactions", markers=True, color_discrete_sequence=["#64748b"]).update_layout(xaxis_title="", yaxis_title="Transactions", showlegend=False), use_container_width=True)
+    st.caption("Amounts use the currency and sign convention present in your uploaded data. LabLens does not infer currency from the values.")
 
-    summary = dataset_summary(df)
-    e, f, g = st.columns(3)
-    e.metric("Missing data", f"{summary['missing_percent']:.1f}%")
-    f.metric("Duplicate rows", f"{summary['duplicate_rows']:,}")
-    g.metric("Data dimensions", f"{summary['rows']:,} × {summary['columns']:,}")
-    quality = build_quality_table(df)
-    st.subheader("Data health")
-    health_left, health_right = st.columns([1, 1.5])
-    with health_left:
-        health_data = pd.DataFrame({
-            "Status": ["Present", "Missing"],
-            "Cells": [
-                int(df.size - df.isna().sum().sum()),
-                int(df.isna().sum().sum()),
-            ],
-        })
-        st.plotly_chart(
-            px.pie(
-                health_data,
-                names="Status",
-                values="Cells",
-                hole=0.68,
-                title="Cell completeness",
-                color="Status",
-                color_discrete_map={"Present": "#2563eb", "Missing": "#f59e0b"},
-            ),
-            use_container_width=True,
-        )
-    with health_right:
-        st.markdown("#### Dataset quality by variable")
-        quality_chart = quality.sort_values("Missing (%)", ascending=True).tail(12)
-        st.plotly_chart(
-            px.bar(
-                quality_chart,
-                x="Missing (%)",
-                y="Column",
-                orientation="h",
-                title="Missing values by column",
-                text="Missing (%)",
-                color_discrete_sequence=["#2563eb"],
-            ).update_layout(showlegend=False, yaxis_title="", xaxis_title="Missing values (%)"),
-            use_container_width=True,
-        )
-    st.subheader("Column quality")
-    st.dataframe(quality, use_container_width=True, hide_index=True)
-    st.subheader("Data preview")
-    st.dataframe(df.head(20), use_container_width=True)
-    if numeric:
-        st.subheader("Descriptive statistics")
-        st.dataframe(df[numeric].describe().T, use_container_width=True)
-
-with visuals:
-    st.subheader("Explore your measurements")
-    st.caption("Inspect distribution, spread, and pairwise relationships in the selected variables.")
-    if not numeric:
-        st.warning("No numeric columns found.")
+with anomaly_tab:
+    st.markdown("### Find transactions worth reviewing")
+    st.write("Isolation Forest looks for transactions that differ from the overall pattern. A flag is a review lead, not a fraud verdict.")
+    contamination = st.slider("Expected share of unusual transactions", 0.005, 0.10, 0.02, 0.005, format="%.3f")
+    if st.button("Analyze transactions", type="primary"):
+        features = transaction_features(data)
+        model = IsolationForest(n_estimators=300, contamination=contamination, random_state=42)
+        labels = model.fit_predict(features)
+        scores = model.decision_function(features)
+        flagged = data.copy()
+        flagged["Review status"] = np.where(labels == -1, "Review", "Typical")
+        flagged["Anomaly score"] = scores
+        flagged["Absolute amount"] = flagged["_amount"].abs()
+        st.session_state["finance_anomalies"] = flagged.sort_values("Anomaly score")
+    flagged = st.session_state.get("finance_anomalies")
+    if flagged is not None:
+        review = flagged[flagged["Review status"] == "Review"]
+        a, b, c = st.columns(3)
+        a.metric("Flagged for review", f"{len(review):,}")
+        b.metric("Share of transactions", f"{len(review) / len(flagged) * 100:.1f}%")
+        c.metric("Most unusual score", f"{flagged['Anomaly score'].min():.3f}")
+        left, right = st.columns([1, 1.5])
+        with left:
+            st.plotly_chart(px.histogram(flagged, x="Anomaly score", color="Review status", nbins=35, color_discrete_map={"Review": "#e59a35", "Typical": "#2563eb"}, title="Anomaly score distribution"), use_container_width=True)
+        with right:
+            st.markdown("#### Highest-priority review queue")
+            st.dataframe(review.drop(columns=["_date", "_amount"], errors="ignore").head(25), use_container_width=True, hide_index=True)
+        st.caption("The model uses amount magnitude, transaction hour, weekday, and day of month. Unusual does not necessarily mean unauthorized or fraudulent.")
     else:
-        col = st.selectbox("Measurement variable", numeric, key="explorer_variable")
-        plot_data = df[[col]].replace([np.inf, -np.inf], np.nan).dropna()
-        if plot_data.empty:
-            st.warning("This column has no finite numeric values to visualize.")
+        st.info("Run the analysis to generate a review queue.")
+
+with trend_tab:
+    st.markdown("### Financial trend prediction")
+    st.write("Aggregate transactions by day, then estimate the near-term direction of income, expenses, or net cash flow.")
+    metric = st.selectbox("Trend to forecast", ["Net cash flow", "Income", "Expenses"])
+    horizon = st.slider("Forecast horizon (days)", 7, 30, 14)
+    if st.button("Generate financial forecast", type="primary"):
+        if metric == "Net cash flow":
+            values = data.groupby(data["_date"].dt.floor("D"))["_amount"].sum()
+        elif metric == "Income":
+            values = data.loc[data["_amount"] > 0].groupby(data.loc[data["_amount"] > 0, "_date"].dt.floor("D"))["_amount"].sum()
         else:
-            values = plot_data[col]
-            q1, median, q3 = values.quantile([0.25, 0.5, 0.75])
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Mean", f"{values.mean():.4g}")
-            m2.metric("Median", f"{median:.4g}")
-            m3.metric("Std. deviation", f"{values.std():.4g}")
-            m4.metric("IQR", f"{(q3 - q1):.4g}")
-            left, right = st.columns(2)
-            left.plotly_chart(
-                px.histogram(
-                    plot_data, x=col, nbins=35, marginal="rug",
-                    title=f"Distribution of {col}",
-                    color_discrete_sequence=["#2563eb"],
-                ).update_layout(yaxis_title="Observations", xaxis_title=col),
-                use_container_width=True,
-            )
-            right.plotly_chart(
-                px.violin(
-                    plot_data, y=col, box=True, points="outliers",
-                    title=f"Spread and density of {col}",
-                    color_discrete_sequence=["#0f766e"],
-                ).update_layout(yaxis_title=col, xaxis_title=""),
-                use_container_width=True,
-            )
-        st.divider()
-        st.markdown("#### Relationship explorer")
-        if len(numeric) >= 2:
-            x, y = st.columns(2)
-            x_col = x.selectbox("Horizontal axis", numeric, index=0, key="explorer_x")
-            y_default = 1 if len(numeric) > 1 else 0
-            y_col = y.selectbox("Vertical axis", numeric, index=y_default, key="explorer_y")
-            if x_col == y_col:
-                st.info("Choose two different variables to inspect their relationship.")
-            else:
-                scatter_data = df[[x_col, y_col]].replace([np.inf, -np.inf], np.nan).dropna()
-                if len(scatter_data) < 2:
-                    st.warning("Not enough paired finite observations for a scatter plot.")
-                else:
-                    st.plotly_chart(
-                        px.scatter(
-                            scatter_data, x=x_col, y=y_col,
-                            opacity=0.72,
-                            title=f"{y_col} vs {x_col}",
-                            color_discrete_sequence=["#2563eb"],
-                        ),
-                        use_container_width=True,
-                    )
-                    st.caption(
-                        f"{len(scatter_data):,} paired observations shown. "
-                        "The fitted line is descriptive and does not establish causation."
-                    )
+            values = -data.loc[data["_amount"] < 0].groupby(data.loc[data["_amount"] < 0, "_date"].dt.floor("D"))["_amount"].sum()
+        series = values.rename("amount").asfreq("D", fill_value=0).rename_axis("_date").reset_index()
+        try:
+            st.session_state["finance_forecast"] = forecast_daily_trend(series, horizon)
+            st.session_state["finance_forecast_metric"] = metric
+        except ValueError as exc:
+            st.error(str(exc))
+    forecast = st.session_state.get("finance_forecast")
+    if forecast is not None and st.session_state.get("finance_forecast_metric") == metric:
+        metrics = forecast["metrics"]
+        best_baseline = min(metrics["naive_mae"], metrics["seasonal_mae"])
+        a, b, c = st.columns(3)
+        a.metric("Trend model MAE", money(metrics["trend_mae"]))
+        b.metric("Last-day baseline MAE", money(metrics["naive_mae"]))
+        c.metric("Weekly baseline MAE", money(metrics["seasonal_mae"]))
+        if metrics["trend_mae"] < best_baseline:
+            st.success(f"The trend model improved holdout MAE by {(best_baseline - metrics['trend_mae']) / best_baseline * 100:.1f}% against the better baseline.")
         else:
-            st.info("Add at least two numeric variables to explore relationships.")
-
-with detection:
-    st.write(
-        "Isolation Forest identifies observations that are unusual relative to "
-        "the selected numeric features."
-    )
-    if len(numeric) == 0 or len(df) < 10:
-        st.warning("At least one numeric column and 10 rows are required.")
+            st.warning("The trend model did not outperform the best simple baseline on the holdout period. Treat the future estimate as low-confidence.")
+        history = forecast["history"].tail(90).rename(columns={"_date": "Date", "amount": "Amount"})
+        history["Series"] = "Historical"
+        future = forecast["future"].rename(columns={"date": "Date", "predicted_amount": "Amount"})
+        future["Series"] = "Forecast"
+        chart = pd.concat([history, future], ignore_index=True)
+        st.plotly_chart(px.line(chart, x="Date", y="Amount", color="Series", markers=True, color_discrete_map={"Historical": "#0f172a", "Forecast": "#2563eb"}, title=f"{metric}: historical data and {horizon}-day estimate"), use_container_width=True)
+        st.markdown("#### Holdout validation")
+        eval_frame = pd.DataFrame({"Date": forecast["holdout_dates"], "Actual": forecast["actual"], "Trend model": forecast["predicted"], "Last-day baseline": forecast["naive"], "Weekly baseline": forecast["seasonal"]})
+        st.plotly_chart(px.line(eval_frame.melt(id_vars="Date", var_name="Series", value_name="Amount"), x="Date", y="Amount", color="Series", title="Out-of-sample comparison"), use_container_width=True)
+        st.dataframe(forecast["future"], use_container_width=True, hide_index=True)
+        st.download_button("Download forecast CSV", forecast["future"].to_csv(index=False).encode(), "lablens_financial_forecast.csv", "text/csv")
+        st.caption("This is a short-horizon statistical trend estimate using time and weekday effects. It does not account for known upcoming bills, one-off events, business plans, or external economic conditions. Holdout results are historical and do not guarantee future accuracy.")
     else:
-        excluded = [col for col in numeric if col not in suggested_features]
-        if excluded:
-            st.caption(
-                "Possible identifier columns are excluded from the default selection: "
-                + ", ".join(map(str, excluded))
-                + ". You can still select them if they are meaningful measurements."
-            )
-        features = st.multiselect(
-            "Measurement features",
-            numeric,
-            default=suggested_features,
-            help="Select measured variables. Avoid row numbers or sample IDs unless they are meaningful measurements.",
-        )
-        if st.button("Run anomaly detection", type="primary"):
-            if not features:
-                st.warning("Select at least one numeric measurement feature.")
-            else:
-                raw_matrix = df[features].replace([np.inf, -np.inf], np.nan)
-                all_missing = raw_matrix.columns[raw_matrix.isna().all()].tolist()
-                usable = [col for col in features if col not in all_missing]
-                if all_missing:
-                    st.warning(
-                        "Skipped columns with no finite values: "
-                        + ", ".join(map(str, all_missing))
-                    )
-                if not usable:
-                    st.error("None of the selected columns contains usable numeric values.")
-                else:
-                    matrix = raw_matrix[usable].copy()
-                    matrix = matrix.fillna(matrix.median())
-                    varying = [col for col in usable if matrix[col].nunique(dropna=True) > 1]
-                    if not varying:
-                        st.error("Selected features have no variation after missing-value handling.")
-                    else:
-                        matrix = matrix[varying]
-                        try:
-                            model = IsolationForest(
-                                contamination=float(contamination),
-                                random_state=int(seed),
-                                n_estimators=200,
-                            )
-                            labels = model.fit_predict(matrix)
-                            scores = model.decision_function(matrix)
-                            result = df.copy()
-                            result["Anomaly status"] = np.where(
-                                labels == -1, "Potential anomaly", "Typical"
-                            )
-                            result["Anomaly score"] = scores
-                            st.session_state["result"] = result
-                            st.session_state["analysis_config"] = {
-                                "features": varying,
-                                "contamination": float(contamination),
-                                "seed": int(seed),
-                            }
-                        except ValueError as exc:
-                            st.error(f"Could not run anomaly detection: {exc}")
+        st.info("Generate a forecast to see the estimated trend and its comparison with simple baselines.")
 
-        result = st.session_state.get("result")
-        config = st.session_state.get("analysis_config", {})
-        if result is not None and len(result) == len(df):
-            flagged = result[result["Anomaly status"] == "Potential anomaly"]
-            m1, m2 = st.columns(2)
-            m1.metric("Potential anomalies", len(flagged))
-            m2.metric("Flagged proportion", f"{len(flagged) / len(result) * 100:.1f}%")
-            st.caption(
-                "Anomaly score interpretation: lower (more negative) scores indicate "
-                "observations that are more unusual according to this fitted model."
-            )
-            if config:
-                st.caption("Features used: " + ", ".join(map(str, config.get("features", []))))
-            score_left, score_right = st.columns([1, 1.4])
-            with score_left:
-                st.plotly_chart(
-                    px.histogram(
-                        result,
-                        x="Anomaly score",
-                        color="Anomaly status",
-                        nbins=35,
-                        title="Anomaly score distribution",
-                        color_discrete_map={
-                            "Potential anomaly": "#f59e0b",
-                            "Typical": "#2563eb",
-                        },
-                    ).update_layout(
-                        xaxis_title="Decision-function score (lower = more unusual)",
-                        yaxis_title="Observations",
-                    ),
-                    use_container_width=True,
-                )
-            with score_right:
-                st.markdown("#### Most unusual observations")
-                st.caption("Sorted by the lowest anomaly score. Review these rows in their experimental context.")
-                flagged_view = flagged.sort_values("Anomaly score", ascending=True)
-                st.dataframe(
-                    flagged_view.head(20),
-                    use_container_width=True,
-                    hide_index=True,
-                )
-            with st.expander("View all classified observations"):
-                st.dataframe(result, use_container_width=True, hide_index=True)
-            st.caption(
-                "An anomaly flag is a candidate for human review, not proof of an error "
-                "or an invalid experiment. Scores are relative to the selected features "
-                "and fitted Isolation Forest model."
-            )
-
-with correlation:
-    st.subheader("Correlation analysis")
-    st.write(
-        "Explore pairwise relationships between numeric variables. Correlation describes "
-        "association; it does not establish causation."
-    )
-    if len(numeric) < 2:
-        st.warning("At least two numeric columns are needed for correlation analysis.")
-    else:
-        corr_features = st.multiselect(
-            "Variables to compare",
-            numeric,
-            default=numeric,
-            key="correlation_features",
-        )
-        method = st.radio(
-            "Correlation method",
-            ["Pearson", "Spearman"],
-            horizontal=True,
-            help=(
-                "Pearson measures linear association. Spearman measures monotonic "
-                "association using ranks."
-            ),
-            key="correlation_method",
-        )
-        if len(corr_features) < 2:
-            st.info("Select at least two numeric variables.")
-        else:
-            corr_data = df[corr_features].replace([np.inf, -np.inf], np.nan)
-            corr = corr_data.corr(method=method.lower(), min_periods=3)
-            st.plotly_chart(
-                px.imshow(
-                    corr,
-                    text_auto=".2f",
-                    zmin=-1,
-                    zmax=1,
-                    color_continuous_scale="RdBu_r",
-                    aspect="auto",
-                    title=f"{method} correlation matrix",
-                ),
-                use_container_width=True,
-            )
-            st.dataframe(corr.style.format("{:.3f}"), use_container_width=True)
-            st.caption(
-                "Values near +1 indicate positive association, near -1 negative association, "
-                "and near 0 weak linear (Pearson) or monotonic (Spearman) association. "
-                "Pairwise missing values are excluded."
-            )
-
-
-with insights_tab:
-    st.subheader("Insight Engine")
-    st.write("Evidence-based observations generated from the current dataset. These findings are descriptive prompts for review, not scientific conclusions.")
-    current_anomaly_result = st.session_state.get("result")
-    if current_anomaly_result is not None and len(current_anomaly_result) != len(df):
-        current_anomaly_result = None
-    findings = generate_insights(df, current_anomaly_result)
-    st.caption(f"{len(findings)} finding(s) generated from the active dataset.")
-    for finding in findings:
-        with st.container(border=True):
-            label = finding["category"]
-            title = finding["title"]
-            if finding["level"] == "warning":
-                st.warning(f"**{label} · {title}**")
-            elif finding["level"] == "success":
-                st.success(f"**{label} · {title}**")
-            else:
-                st.info(f"**{label} · {title}**")
-            st.write(finding["detail"])
-            st.caption(f"Evidence: {finding['evidence']}")
-    st.caption("Insight generation uses deterministic data checks and descriptive statistics. It does not infer causality or replace domain expertise.")
-
-with forecasting:
-    st.subheader("Time-series forecasting")
-    st.write(
-        "Forecast one numeric variable from its own previous observations. "
-        "Rows must represent observations in chronological order."
-    )
-    if len(numeric) == 0:
-        st.warning("No numeric target columns were found.")
-    elif len(df) < 20:
-        st.warning("At least 20 rows are recommended for this forecasting MVP.")
-    else:
-        date_candidates = []
-        for column in df.select_dtypes(include=["object", "string"]).columns:
-            parsed = pd.to_datetime(df[column], errors="coerce")
-            if parsed.notna().mean() >= 0.8 and parsed.nunique() >= 5:
-                date_candidates.append(column)
-
-        time_options = ["Use current row order"] + date_candidates
-        time_column = st.selectbox(
-            "Time column",
-            time_options,
-            help="Choose a date/time column when available. Otherwise, the existing row order is used.",
-        )
-        target = st.selectbox("Variable to forecast", numeric, key="forecast_target")
-        max_lags = min(20, max(2, len(df) // 4))
-        lag_count = st.slider(
-            "Number of previous observations (lags)",
-            min_value=2,
-            max_value=max_lags,
-            value=min(5, max_lags),
-        )
-        horizon = st.slider(
-            "Forecast horizon (future observations)",
-            min_value=1,
-            max_value=min(30, max(1, len(df) // 2)),
-            value=min(5, min(30, max(1, len(df) // 2))),
-        )
-
-        if st.button("Run forecasting", type="primary"):
-            st.session_state.pop("forecast_result", None)
-            work = df.copy()
-            time_is_datetime = time_column != "Use current row order"
-            if time_is_datetime:
-                work["_LabLens_time"] = pd.to_datetime(work[time_column], errors="coerce")
-                work = work.dropna(subset=["_LabLens_time"]).sort_values(
-                    "_LabLens_time", kind="stable"
-                )
-            else:
-                work["_LabLens_time"] = np.arange(len(work))
-
-            work["_LabLens_target"] = pd.to_numeric(work[target], errors="coerce")
-            work["_LabLens_target"] = work["_LabLens_target"].replace(
-                [np.inf, -np.inf], np.nan
-            )
-            work = work.dropna(subset=["_LabLens_target"]).reset_index(drop=True)
-            values = work["_LabLens_target"].to_numpy(dtype=float)
-
-            if len(values) <= lag_count + 10:
-                st.error(
-                    "Not enough valid observations after removing missing values. "
-                    "Choose fewer lags or use a larger dataset."
-                )
-            else:
-                lagged = pd.DataFrame({"target": values})
-                for lag in range(1, lag_count + 1):
-                    lagged[f"lag_{lag}"] = lagged["target"].shift(lag)
-                lagged = lagged.dropna().reset_index(drop=True)
-
-                split = int(len(lagged) * 0.8)
-                train = lagged.iloc[:split]
-                test = lagged.iloc[split:]
-                if len(train) < 8 or len(test) < 2:
-                    st.error("The dataset is too small for a reliable chronological holdout.")
-                else:
-                    feature_cols = [f"lag_{lag}" for lag in range(1, lag_count + 1)]
-                    model = RandomForestRegressor(
-                        n_estimators=200,
-                        min_samples_leaf=2,
-                        random_state=int(seed),
-                        n_jobs=-1,
-                    )
-                    model.fit(train[feature_cols], train["target"])
-                    test_predictions = model.predict(test[feature_cols])
-                    baseline_predictions = test[feature_cols[0]].to_numpy()
-                    mae = mean_absolute_error(test["target"], test_predictions)
-                    rmse = float(np.sqrt(mean_squared_error(test["target"], test_predictions)))
-                    baseline_mae = mean_absolute_error(test["target"], baseline_predictions)
-
-                    history = list(values)
-                    future_values = []
-                    for _ in range(horizon):
-                        row = pd.DataFrame(
-                            [[history[-lag] for lag in range(1, lag_count + 1)]],
-                            columns=feature_cols,
-                        )
-                        next_value = float(model.predict(row)[0])
-                        future_values.append(next_value)
-                        history.append(next_value)
-
-                    if time_is_datetime:
-                        times = work["_LabLens_time"]
-                        deltas = times.diff().dropna()
-                        positive_deltas = deltas[deltas > pd.Timedelta(0)]
-                        if positive_deltas.empty:
-                            future_index = [f"Future {i + 1}" for i in range(horizon)]
-                        else:
-                            step = positive_deltas.median()
-                            future_index = [
-                                times.iloc[-1] + step * (i + 1) for i in range(horizon)
-                            ]
-                    else:
-                        future_index = [
-                            f"Future {i + 1}" for i in range(horizon)
-                        ]
-
-                    forecast_table = pd.DataFrame({
-                        "Forecast step": future_index,
-                        f"Predicted {target}": future_values,
-                    })
-                    st.session_state["forecast_result"] = {
-                        "table": forecast_table,
-                        "target": target,
-                        "time_column": time_column,
-                        "lags": lag_count,
-                        "horizon": horizon,
-                        "mae": float(mae),
-                        "rmse": float(rmse),
-                        "baseline_mae": float(baseline_mae),
-                        "test_actual": test["target"].to_numpy(),
-                        "test_predicted": test_predictions,
-                        "test_index": test.index.to_numpy(),
-                        "history": values,
-                        "time_is_datetime": time_is_datetime,
-                    }
-
-        forecast = st.session_state.get("forecast_result")
-        if forecast is not None:
-            st.markdown("#### Holdout evaluation")
-            st.caption(
-                "The final 20% of lagged observations were held out in chronological order. "
-                "Metrics evaluate one-step-ahead predictions on this holdout."
-            )
-            m1, m2, m3 = st.columns(3)
-            m1.metric("Random Forest MAE", f"{forecast['mae']:.4g}")
-            m2.metric("Random Forest RMSE", f"{forecast['rmse']:.4g}")
-            m3.metric("Naive baseline MAE", f"{forecast['baseline_mae']:.4g}")
-            if forecast["mae"] < forecast["baseline_mae"]:
-                improvement = (forecast["baseline_mae"] - forecast["mae"]) / forecast["baseline_mae"] * 100 if forecast["baseline_mae"] else 0.0
-                st.success(
-                    f"Random Forest reduced holdout MAE by {improvement:.1f}% compared with "
-                    "the last-value baseline."
-                )
-            else:
-                st.info(
-                    "The last-value baseline performed as well as or better than Random Forest. "
-                    "Treat the forecast cautiously."
-                )
-
-            st.markdown("#### Actual vs predicted on holdout")
-            evaluation = pd.DataFrame({
-                "Holdout observation": np.arange(1, len(forecast["test_actual"]) + 1),
-                "Actual": forecast["test_actual"],
-                "Random Forest": forecast["test_predicted"],
-                "Last-value baseline": np.r_[forecast["test_actual"][0], forecast["test_actual"][:-1]],
-            })
-            evaluation_long = evaluation.melt(
-                id_vars="Holdout observation",
-                var_name="Series",
-                value_name="Value",
-            )
-            st.plotly_chart(
-                px.line(
-                    evaluation_long,
-                    x="Holdout observation",
-                    y="Value",
-                    color="Series",
-                    title="Holdout: actual values and model predictions",
-                    color_discrete_map={
-                        "Actual": "#0f172a",
-                        "Random Forest": "#2563eb",
-                        "Last-value baseline": "#f59e0b",
-                    },
-                ),
-                use_container_width=True,
-            )
-            st.caption(
-                "The baseline predicts each holdout point using the immediately preceding "
-                "observed value. This comparison is one-step-ahead, not the recursive future forecast."
-            )
-
-            historical = forecast["history"]
-            display_count = min(100, len(historical))
-            historical_frame = pd.DataFrame({
-                "Step": list(range(len(historical) - display_count, len(historical))),
-                "Value": historical[-display_count:],
-                "Series": "Historical",
-            })
-            future_frame = pd.DataFrame({
-                "Step": list(range(len(historical), len(historical) + len(forecast["table"]))),
-                "Value": forecast["table"][f"Predicted {forecast['target']}"].to_numpy(),
-                "Series": "Forecast",
-            })
-            chart_data = pd.concat([historical_frame, future_frame], ignore_index=True)
-            st.plotly_chart(
-                px.line(
-                    chart_data,
-                    x="Step",
-                    y="Value",
-                    color="Series",
-                    markers=True,
-                    title=f"Historical data and forecast: {forecast['target']}",
-                ),
-                use_container_width=True,
-            )
-            st.markdown("#### Future observations")
-            st.dataframe(forecast["table"], use_container_width=True, hide_index=True)
-            st.download_button(
-                "Download forecast (.csv)",
-                forecast["table"].to_csv(index=False).encode("utf-8"),
-                "lablens_forecast.csv",
-                "text/csv",
-            )
-            st.caption(
-                "This is a univariate baseline forecast using lagged values and a Random Forest. "
-                "It does not model external variables, seasonality explicitly, or prediction intervals. "
-                "Forecast quality depends on data volume, ordering, and stability."
-            )
+with transactions_tab:
+    st.markdown("### Transaction register")
+    search = st.text_input("Filter rows", placeholder="Search any transaction field...")
+    view = data.copy()
+    if search:
+        mask = view.astype(str).apply(lambda col: col.str.contains(search, case=False, na=False)).any(axis=1)
+        view = view[mask]
+    st.caption(f"Showing {len(view):,} of {len(data):,} transactions")
+    st.dataframe(view.drop(columns=["_date", "_amount"], errors="ignore").assign(**{"Parsed date": view["_date"], "Signed amount": view["_amount"]}), use_container_width=True, hide_index=True)
 
 with report_tab:
-    result = st.session_state.get("result")
-    config = st.session_state.get("analysis_config", {})
-    lines = [
-        "# LabLens analysis report",
-        f"- Dataset: {source}",
-        f"- Rows: {len(df)}",
-        f"- Columns: {len(df.columns)}",
-        f"- Numeric columns: {len(numeric)}",
-        f"- Missing cells: {int(df.isna().sum().sum())}",
-    ]
-    findings_for_report = generate_insights(
-        df,
-        result if result is not None and len(result) == len(df) else None,
-    )
-    lines.append("")
-    lines.append("## Evidence-based insights")
-    for finding in findings_for_report:
-        lines.append(
-            f"- [{finding['category']}] {finding['title']}: "
-            f"{finding['detail']} Evidence: {finding['evidence']}."
-        )
-    if result is not None and len(result) == len(df):
-        anomaly_count = int((result["Anomaly status"] == "Potential anomaly").sum())
-        lines += [
-            f"- Potential anomalies: {anomaly_count}",
-            "- Anomaly method: Isolation Forest",
-            f"- Anomaly features: {', '.join(map(str, config.get('features', [])))}",
-            "- Lower anomaly scores indicate more unusual observations.",
-        ]
-    else:
-        lines.append("- Anomaly detection: not run for the current dataset")
+    st.markdown("### Financial review summary")
+    anomaly_result = st.session_state.get("finance_anomalies")
+    anomaly_count = int((anomaly_result["Review status"] == "Review").sum()) if anomaly_result is not None else 0
+    report = f"""# LabLens financial review
 
-    forecast = st.session_state.get("forecast_result")
-    if forecast is not None:
-        lines += [
-            f"- Forecast target: {forecast['target']}",
-            f"- Forecast horizon: {forecast['horizon']} observations",
-            f"- Forecast model: Random Forest using {forecast['lags']} lags",
-            f"- Forecast holdout MAE: {forecast['mae']:.6g}",
-            f"- Forecast holdout RMSE: {forecast['rmse']:.6g}",
-        ]
-    report = "\n".join(lines)
+- Source: {st.session_state.get('finance_source', 'Uploaded dataset')}
+- Valid transactions: {len(data):,}
+- Period: {data['_date'].min():%Y-%m-%d} to {data['_date'].max():%Y-%m-%d}
+- Total income: {money(positive)}
+- Total expenses: {money(negative)}
+- Net cash flow: {money(net)}
+- Transactions flagged for review: {anomaly_count}
+
+## Interpretation
+Anomaly flags identify unusual patterns for human review. They do not establish fraud, unauthorized activity, or wrongdoing. Financial trend estimates are exploratory and depend on the historical data supplied.
+"""
     st.code(report, language="markdown")
-    st.download_button(
-        "Download report (.md)", report, "lablens_report.md", "text/markdown"
-    )
-    export = result if result is not None and len(result) == len(df) else df
-    st.download_button(
-        "Download dataset (.csv)",
-        export.to_csv(index=False).encode("utf-8"),
-        "lablens_analyzed_data.csv",
-        "text/csv",
-    )
+    st.download_button("Download review report", report, "lablens_financial_review.md", "text/markdown")
+    st.download_button("Download cleaned transactions", data.to_csv(index=False).encode(), "lablens_transactions.csv", "text/csv")
 
 st.divider()
-st.caption(
-    "LabLens MVP · Exploratory analysis only; anomaly flags and forecasts do not establish scientific validity."
-)
+st.caption("LabLens · Financial monitoring and investigation support. Not a fraud verdict, accounting system, or financial advice.")
