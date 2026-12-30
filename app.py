@@ -60,8 +60,8 @@ def landing():
         st.markdown('<div class="ll-hero">See the story<br>behind every<br><span>transaction.</span></div>', unsafe_allow_html=True)
         st.markdown('<div class="ll-hero-copy">LabLens helps small businesses and finance teams review transaction activity, spot unusual patterns, and understand where their cash flow may be heading.</div>', unsafe_allow_html=True)
         if st.button("Start demo  →", type="primary", use_container_width=False):
+            # Open the workspace without generating or loading a dataset.
             st.session_state["page"] = "workspace"
-            st.session_state["demo_data"] = make_demo_data()
             st.rerun()
         st.caption("Interactive demo · Synthetic transaction data · No bank connection required")
     with right:
@@ -117,11 +117,16 @@ with st.sidebar:
             st.session_state["finance_source"] = uploaded.name
         except Exception as exc:
             st.error(f"Could not read CSV: {exc}")
-    elif "finance_raw" not in st.session_state and "demo_data" in st.session_state:
-        st.session_state["finance_raw"] = st.session_state["demo_data"]
-        st.session_state["finance_source"] = "LabLens synthetic demo"
+    if st.button("Demo CSV dataset", use_container_width=True):
+        with st.spinner("Preparing synthetic transaction data..."):
+            st.session_state["finance_raw"] = make_demo_data()
+            st.session_state["finance_source"] = "LabLens synthetic demo"
+            st.session_state.pop("finance_signature", None)
+            st.session_state.pop("finance_anomalies", None)
+            st.session_state.pop("finance_forecast", None)
+        st.rerun()
     st.divider()
-    st.caption("Demo data is synthetic. Replace it with your own CSV to explore your records.")
+    st.caption("Your data is not replaced unless you upload a CSV or choose Demo CSV dataset.")
 
 raw = st.session_state.get("finance_raw")
 if raw is None:
