@@ -154,6 +154,27 @@ def test_report_generates_pdf_with_only_requested_sections():
     assert response.content.startswith(b"%PDF")
 
 
+def test_report_includes_category_aware_anomaly_and_scenario_sections():
+    events = [
+        {"label": "Sales reduction", "factor": "income_pct", "category": "Uncategorized", "start_date": "2026-03-02", "end_date": "2026-03-05", "value": -10},
+        {"label": "Rent increase", "factor": "expense_pct", "category": "Uncategorized", "start_date": "2026-03-02", "end_date": "2026-03-05", "value": 15},
+    ]
+    response = client.post(
+        "/api/report",
+        files={"file": ("transactions.csv", csv_payload(days=60), "text/csv")},
+        data={
+            "date_col": "date",
+            "amount_col": "amount",
+            "report_sections": __import__("json").dumps({"overview": True, "anomalies": True, "forecast": True, "scenario": True}),
+            "scenario_horizon": "7",
+            "scenario_events": __import__("json").dumps(events),
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("application/pdf")
+    assert response.content.startswith(b"%PDF")
+
+
 def test_overview_accepts_multiple_categorized_money_columns():
     rows = ["date,sales,refunds,rent,payroll"]
     start = pd.Timestamp("2026-01-01")
