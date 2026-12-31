@@ -122,6 +122,7 @@ async def anomalies(
     return {
         "flagged_count": int((labels == -1).sum()),
         "total_count": int(len(data)),
+        "contamination": float(contamination),
         "review": rows.drop(columns=["_date", "_amount"], errors="ignore").replace({np.nan: None}).to_dict(orient="records"),
     }
 
