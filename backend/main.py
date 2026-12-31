@@ -581,7 +581,7 @@ async def generate_report(
         story.extend([table, Spacer(1, 4*mm)])
         fig, ax = plt.subplots(figsize=(9,3.5))
         ax.plot(item["daily"].index, item["daily"].values, linewidth=2, color="#315ee8")
-        ax.fill_between(item["daily"].index, item["daily"].values.to_numpy(dtype=float), 0, color="#315ee8", alpha=.14)
+        ax.fill_between(item["daily"].index, np.asarray(item["daily"].values, dtype=float), 0, color="#315ee8", alpha=.14)
         ax.axhline(0, color="#9aa6b6", linewidth=.8)
         dollar_axis(ax)
         ax.set_title("Daily net cash flow", loc="left", fontsize=11, color="#203454")
