@@ -175,9 +175,9 @@ function App() {
     form.append("date_col",mapping.date_col);
     form.append("amount_col",mapping.amount_col);
     form.append("report_sections",JSON.stringify(sections));
-    form.append("contamination",contamination);
-    form.append("metric",metric);
-    form.append("horizon",horizon);
+    form.append("contamination",anomalies?.contamination ?? contamination);
+    form.append("metric",forecast?.metric || metric);
+    form.append("horizon",forecast?.future?.length || horizon);
     form.append("scenario_horizon",scenario?.horizon || scenarioHorizon);
     form.append("scenario_events",JSON.stringify(scenario?.events || []));
     try {
