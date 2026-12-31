@@ -128,27 +128,42 @@ async def scenario(
     date_col: str = Form(...),
     amount_col: str = Form(...),
     horizon: int = Form(14),
-    income_change: float = Form(0.0),
-    expense_change: float = Form(0.0),
+    scenario_events: str = Form("[]"),
 ):
+    import json
+    from datetime import date
+
     if not 7 <= horizon <= 30:
         raise HTTPException(status_code=400, detail="Horizon must be between 7 and 30 days.")
-    if not -100 <= income_change <= 100:
-        raise HTTPException(status_code=400, detail="Income change must be between -100% and 100%.")
-    if not -100 <= expense_change <= 100:
-        raise HTTPException(status_code=400, detail="Expense change must be between -100% and 100%.")
+    try:
+        events = json.loads(scenario_events or "[]")
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="Scenario events must be valid JSON.")
+    if not isinstance(events, list) or len(events) > 30:
+        raise HTTPException(status_code=400, detail="Provide between 0 and 30 scenario events.")
+    allowed_factors = {"income_pct", "expense_pct", "one_time_income", "one_time_expense"}
+    for index, event in enumerate(events):
+        if not isinstance(event, dict) or event.get("factor") not in allowed_factors:
+            raise HTTPException(status_code=400, detail=f"Scenario event {index + 1} has an unsupported factor.")
+        try:
+            start_day = date.fromisoformat(event.get("start_date", ""))
+            end_day = date.fromisoformat(event.get("end_date") or event.get("start_date", ""))
+            value = float(event.get("value"))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail=f"Scenario event {index + 1} has an invalid date or value.")
+        if end_day < start_day:
+            raise HTTPException(status_code=400, detail=f"Scenario event {index + 1} ends before it starts.")
+        if event["factor"] in {"income_pct", "expense_pct"} and not -100 <= value <= 300:
+            raise HTTPException(status_code=400, detail="Percentage changes must be between -100% and 300%.")
+        if event["factor"] in {"one_time_income", "one_time_expense"} and not 0 <= value <= 1_000_000_000_000:
+            raise HTTPException(status_code=400, detail="One-time amounts must be between 0 and 1 trillion.")
+        if event["factor"] in {"one_time_income", "one_time_expense"} and start_day != end_day:
+            raise HTTPException(status_code=400, detail="One-time transactions must use a single date.")
 
     data = prepare(read_csv(await file.read()), date_col, amount_col)
-    calendar = pd.date_range(
-        data["_date"].min().floor("D"),
-        data["_date"].max().floor("D"),
-        freq="D",
-    )
+    calendar = pd.date_range(data["_date"].min().floor("D"), data["_date"].max().floor("D"), freq="D")
     if len(calendar) < 35:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Scenario analysis requires at least 35 calendar days. This dataset contains {len(calendar)} days.",
-        )
+        raise HTTPException(status_code=400, detail=f"Scenario analysis requires at least 35 calendar days. This dataset contains {len(calendar)} days.")
 
     positive = data[data["_amount"] > 0]
     negative = data[data["_amount"] < 0]
@@ -156,7 +171,6 @@ async def scenario(
     expenses = -negative.groupby(negative["_date"].dt.floor("D"))["_amount"].sum().reindex(calendar, fill_value=0.0)
     income_series = income.rename("amount").rename_axis("_date").reset_index()
     expense_series = expenses.rename("amount").rename_axis("_date").reset_index()
-
     try:
         income_result = forecast_daily_trend(income_series, horizon)
         expense_result = forecast_daily_trend(expense_series, horizon)
@@ -165,16 +179,50 @@ async def scenario(
 
     income_base = np.maximum(income_result["future"]["predicted_amount"].to_numpy(dtype=float), 0.0)
     expense_base = np.maximum(expense_result["future"]["predicted_amount"].to_numpy(dtype=float), 0.0)
-    income_factor = 1.0 + income_change / 100.0
-    expense_factor = 1.0 + expense_change / 100.0
-    income_scenario = income_base * income_factor
-    expense_scenario = expense_base * expense_factor
-    dates = income_result["future"]["date"]
+    income_scenario = income_base.copy()
+    expense_scenario = expense_base.copy()
+    dates = pd.to_datetime(income_result["future"]["date"]).normalize()
+    applied_events = []
 
+    for index, event in enumerate(events):
+        start_day = pd.Timestamp(event["start_date"])
+        end_day = pd.Timestamp(event.get("end_date") or event["start_date"])
+        mask = (dates >= start_day) & (dates <= end_day)
+        factor = event["factor"]
+        value = float(event["value"])
+        if not mask.any():
+            raise HTTPException(status_code=400, detail=f"Scenario event {index + 1} is outside the forecast period.")
+        if factor == "income_pct":
+            income_scenario[mask] *= 1.0 + value / 100.0
+        elif factor == "expense_pct":
+            expense_scenario[mask] *= 1.0 + value / 100.0
+        elif factor == "one_time_income":
+            income_scenario[mask] += value
+        else:
+            expense_scenario[mask] += value
+        applied_events.append({
+            "label": str(event.get("label") or factor.replace("_", " ").title())[:80],
+            "factor": factor,
+            "start_date": start_day.strftime("%Y-%m-%d"),
+            "end_date": end_day.strftime("%Y-%m-%d"),
+            "value": value,
+        })
+
+    daily = []
+    for i, day in enumerate(dates):
+        daily.append({
+            "date": day.strftime("%Y-%m-%d"),
+            "baseline_income": float(income_base[i]),
+            "baseline_expenses": float(expense_base[i]),
+            "baseline_net": float(income_base[i] - expense_base[i]),
+            "scenario_income": float(income_scenario[i]),
+            "scenario_expenses": float(expense_scenario[i]),
+            "scenario_net": float(income_scenario[i] - expense_scenario[i]),
+            "difference": float((income_scenario[i] - expense_scenario[i]) - (income_base[i] - expense_base[i])),
+        })
     return {
         "horizon": horizon,
-        "income_change": income_change,
-        "expense_change": expense_change,
+        "events": applied_events,
         "baseline": {
             "income": float(income_base.sum()),
             "expenses": float(expense_base.sum()),
@@ -185,14 +233,7 @@ async def scenario(
             "expenses": float(expense_scenario.sum()),
             "net_cash_flow": float(income_scenario.sum() - expense_scenario.sum()),
         },
-        "daily": [
-            {
-                "date": pd.Timestamp(date).strftime("%Y-%m-%d"),
-                "baseline_net": float(inc - exp),
-                "scenario_net": float(inc_s - exp_s),
-            }
-            for date, inc, exp, inc_s, exp_s in zip(dates, income_base, expense_base, income_scenario, expense_scenario)
-        ],
+        "daily": daily,
     }
 
 
