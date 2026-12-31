@@ -192,7 +192,7 @@ async def scenario(
         if event["factor"] in {"one_time_income", "one_time_expense"} and start_day != end_day:
             raise HTTPException(status_code=400, detail="One-time transactions must use a single date.")
 
-    data = prepare(read_csv(await file.read()), date_col, amount_col)
+    data = prepare(read_csv(await file.read()), date_col, amount_col, amount_mappings)
     calendar = pd.date_range(data["_date"].min().floor("D"), data["_date"].max().floor("D"), freq="D")
     if len(calendar) < 35:
         raise HTTPException(status_code=400, detail=f"Scenario analysis requires at least 35 calendar days. This dataset contains {len(calendar)} days.")
@@ -274,6 +274,7 @@ async def generate_report(
     file: UploadFile = File(...),
     date_col: str = Form(...),
     amount_col: str = Form(...),
+    amount_mappings: str = Form(""),
     report_sections: str = Form("{}"),
     contamination: float = Form(0.02),
     metric: str = Form("Net cash flow"),
@@ -305,7 +306,7 @@ async def generate_report(
     if not any(selected.values()):
         raise HTTPException(status_code=400, detail="Run at least one analysis before generating a report.")
 
-    data = prepare(read_csv(await file.read()), date_col, amount_col)
+    data = prepare(read_csv(await file.read()), date_col, amount_col, amount_mappings)
     results = {}
     if selected["overview"]:
         income_total = float(data.loc[data["_amount"] > 0, "_amount"].sum())
@@ -490,6 +491,7 @@ async def forecast(
     file: UploadFile = File(...),
     date_col: str = Form(...),
     amount_col: str = Form(...),
+    amount_mappings: str = Form(""),
     metric: str = Form("Net cash flow"),
     horizon: int = Form(14),
 ):
@@ -497,7 +499,7 @@ async def forecast(
         raise HTTPException(status_code=400, detail="Unsupported forecast metric.")
     if not 7 <= horizon <= 30:
         raise HTTPException(status_code=400, detail="Horizon must be between 7 and 30 days.")
-    data = prepare(read_csv(await file.read()), date_col, amount_col)
+    data = prepare(read_csv(await file.read()), date_col, amount_col, amount_mappings)
     # Keep the same calendar window for every metric. Otherwise, income or
     # expense series can start/end later than the transaction dataset when
     # the first/last days contain no transactions of that sign.
