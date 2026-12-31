@@ -82,8 +82,8 @@ def test_forecast_rejects_short_history_with_clear_message():
 
 def test_scenario_returns_baseline_and_adjusted_cashflow():
     events = [
-        {"label": "Sales reduction", "factor": "income_pct", "start_date": "2026-03-02", "end_date": "2026-03-08", "value": -10},
-        {"label": "Operating cost increase", "factor": "expense_pct", "start_date": "2026-03-02", "end_date": "2026-03-08", "value": 15},
+        {"label": "Sales reduction", "factor": "income_pct", "category": "Uncategorized", "start_date": "2026-03-02", "end_date": "2026-03-08", "value": -10},
+        {"label": "Operating cost increase", "factor": "expense_pct", "category": "Uncategorized", "start_date": "2026-03-02", "end_date": "2026-03-08", "value": 15},
     ]
     response = client.post(
         "/api/scenario",
@@ -99,7 +99,7 @@ def test_scenario_returns_baseline_and_adjusted_cashflow():
 
 
 def test_scenario_rejects_percentage_outside_supported_range():
-    events = [{"factor": "income_pct", "start_date": "2026-03-02", "end_date": "2026-03-08", "value": 350}]
+    events = [{"factor": "income_pct", "category": "Uncategorized", "start_date": "2026-03-02", "end_date": "2026-03-08", "value": 350}]
     response = client.post(
         "/api/scenario",
         files={"file": ("transactions.csv", csv_payload(), "text/csv")},
@@ -111,8 +111,8 @@ def test_scenario_rejects_percentage_outside_supported_range():
 
 def test_scenario_applies_multiple_dated_events_only_on_selected_days():
     events = [
-        {"label": "Sales campaign", "factor": "income_pct", "start_date": "2026-03-02", "end_date": "2026-03-03", "value": 50},
-        {"label": "Equipment purchase", "factor": "one_time_expense", "start_date": "2026-03-05", "end_date": "2026-03-05", "value": 2500},
+        {"label": "Sales campaign", "factor": "income_pct", "category": "Uncategorized", "start_date": "2026-03-02", "end_date": "2026-03-03", "value": 50},
+        {"label": "Equipment purchase", "factor": "one_time_expense", "category": "Uncategorized", "start_date": "2026-03-05", "end_date": "2026-03-05", "value": 2500},
     ]
     response = client.post(
         "/api/scenario",
@@ -129,7 +129,7 @@ def test_scenario_applies_multiple_dated_events_only_on_selected_days():
 
 
 def test_scenario_rejects_event_outside_forecast_horizon():
-    events = [{"factor": "income_pct", "start_date": "2027-01-01", "end_date": "2027-01-01", "value": 20}]
+    events = [{"factor": "income_pct", "category": "Uncategorized", "start_date": "2027-01-01", "end_date": "2027-01-01", "value": 20}]
     response = client.post(
         "/api/scenario",
         files={"file": ("transactions.csv", csv_payload(days=60), "text/csv")},
