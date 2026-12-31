@@ -162,7 +162,7 @@ def test_report_includes_correlation_section():
         rows.append(f"{day},{1000 + i * 20},{300 + i * 2},{900 - i * 8}")
     response = client.post(
         "/api/report",
-        files={"file": ("correlation.csv", "\\n".join(rows).encode(), "text/csv")},
+        files={"file": ("correlation.csv", "\n".join(rows).encode(), "text/csv")},
         data={
             "date_col": "date",
             "amount_col": "sales",
