@@ -441,7 +441,22 @@ async def generate_report(
             values = -subset.groupby(subset["_date"].dt.floor("D"))["_amount"].sum()
         series = values.reindex(calendar, fill_value=0.0).rename("amount").rename_axis("_date").reset_index()
         try:
-            results["forecast"] = {"metric": metric, **forecast_daily_trend(series, horizon)}
+            forecast_result = forecast_daily_trend(series, horizon)
+        column_forecasts = []
+        for mapping_item in (json.loads(amount_mappings) if amount_mappings else []):
+            column_name = str(mapping_item["column"])
+            category_rows = data[data["category"] == column_name]
+            category_values = category_rows.groupby(category_rows["_date"].dt.floor("D"))["_amount"].sum()
+            if mapping_item["kind"] == "expense":
+                category_values = -category_values
+            category_values = category_values.reindex(calendar, fill_value=0.0)
+            category_series = category_values.rename("amount").rename_axis("_date").reset_index()
+            try:
+                category_result = forecast_daily_trend(category_series, horizon)
+                column_forecasts.append({"column": column_name, "kind": mapping_item["kind"], "future": category_result["future"]})
+            except ValueError:
+                continue
+        results["forecast"] = {"metric": metric, **forecast_result, "column_forecasts": column_forecasts}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
     if selected["scenario"]:
@@ -523,6 +538,7 @@ async def generate_report(
             "base_net": float(base_income - base_expenses), "net": float(scenario_income - scenario_expenses),
             "events": events,
             "category_totals": [{"category": category, "kind": item["kind"], "baseline": float(item["baseline"].sum()), "scenario": float(item["scenario"].sum()), "impact": float(item["scenario"].sum() - item["baseline"].sum())} for category, item in category_results.items()],
+            "category_daily": [{"date": day.strftime("%Y-%m-%d"), "category": category, "kind": item["kind"], "baseline": float(item["baseline"][i]), "scenario": float(item["scenario"][i])} for category, item in category_results.items() for i, day in enumerate(dates)],
         }
 
 
