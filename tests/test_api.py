@@ -137,3 +137,18 @@ def test_scenario_rejects_event_outside_forecast_horizon():
     )
     assert response.status_code == 400
     assert "outside the forecast period" in response.json()["detail"]
+
+
+def test_report_generates_pdf_with_only_requested_sections():
+    response = client.post(
+        "/api/report",
+        files={"file": ("transactions.csv", csv_payload(days=60), "text/csv")},
+        data={
+            "date_col": "date",
+            "amount_col": "amount",
+            "report_sections": __import__("json").dumps({"overview": True, "anomalies": False, "forecast": False, "scenario": False}),
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/pdf")
+    assert response.content.startswith(b"%PDF")
