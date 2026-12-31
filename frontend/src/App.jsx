@@ -246,6 +246,7 @@ function App() {
         </>}
       </div>}
       {tab==="Reports" && <div className="panel"><div className="panel-head"><div><h3>Financial review report</h3><small>Generate a polished PDF containing only analyses you have actually run.</small></div><span className="tag">PDF EXPORT</span></div>{overview || anomalies || forecast || scenario ? <div className="report-content"><p className="report-copy">Dataset: <b>{fileName}</b><br/>Included sections are selected automatically from your completed workspace analyses.</p><div className="report-sections">{overview && <span><CheckCircle2 size={14}/> Financial overview</span>}{anomalies && <span><CheckCircle2 size={14}/> Anomaly investigation</span>}{forecast && <span><CheckCircle2 size={14}/> Financial trend forecast</span>}{scenario && <span><CheckCircle2 size={14}/> What-if scenario and events</span>}</div><button className="primary compact" onClick={downloadReport} disabled={!!busy}><FileSpreadsheet size={15}/> Generate PDF report</button></div> : <EmptyPrompt title="No report yet" text="Run an overview, anomaly investigation, forecast, or what-if simulation. Only completed analyses will be included in your PDF." action="Analyze dataset" onClick={loadOverview}/>}</div>}
+       </>}
     </main></div>;
 }
 
