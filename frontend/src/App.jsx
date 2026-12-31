@@ -165,10 +165,36 @@ function App() {
     } catch(e) { setError(e.message); }
     finally { setBusy(""); }
   }
-  function downloadReport() {
-    if (!overview) return;
-    const content = `# LabLens financial review\n\n- Source: ${fileName}\n- Valid transactions: ${overview.valid_transactions}\n- Period: ${overview.start_date.slice(0,10)} to ${overview.end_date.slice(0,10)}\n- Income: ${money(overview.income)}\n- Expenses: ${money(overview.expenses)}\n- Net cash flow: ${money(overview.net_cash_flow)}\n- Flagged for review: ${anomalies?.flagged_count ?? "Not analyzed"}\n\nAnomaly flags are review leads, not proof of fraud. Forecasts are estimates.\n`;
-    const url=URL.createObjectURL(new Blob([content],{type:"text/markdown"})); const a=document.createElement("a"); a.href=url; a.download="lablens_financial_review.md"; a.click(); URL.revokeObjectURL(url);
+  async function downloadReport() {
+    if (!file || !mapping) return;
+    const sections = {overview:!!overview, anomalies:!!anomalies, forecast:!!forecast, scenario:!!scenario};
+    if (!Object.values(sections).some(Boolean)) { setError("Run at least one analysis before generating a PDF report."); return; }
+    setBusy("Preparing your PDF report"); setError("");
+    const form = new FormData();
+    form.append("file",file);
+    form.append("date_col",mapping.date_col);
+    form.append("amount_col",mapping.amount_col);
+    form.append("report_sections",JSON.stringify(sections));
+    form.append("contamination",contamination);
+    form.append("metric",metric);
+    form.append("horizon",horizon);
+    form.append("scenario_horizon",scenario?.horizon || scenarioHorizon);
+    form.append("scenario_events",JSON.stringify(scenario?.events || []));
+    try {
+      const response = await fetch(API + "/api/report",{method:"POST",body:form});
+      if (!response.ok) {
+        const body = await response.json().catch(()=>({}));
+        throw new Error(formatApiError(body.detail ?? body,response.status));
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "lablens_financial_review.pdf";
+      document.body.appendChild(anchor); anchor.click(); anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch(e) { setError(e.message); }
+    finally { setBusy(""); }
   }
   const filtered = useMemo(() => (anomalies?.review || []).filter(r => JSON.stringify(r).toLowerCase().includes(query.toLowerCase())),[anomalies,query]);
 
