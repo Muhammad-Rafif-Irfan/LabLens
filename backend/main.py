@@ -3,6 +3,12 @@ import os
 
 import numpy as np
 import pandas as pd
+import matplotlib
+matplotlib.use("Agg")
+from matplotlib import font_manager
+# Build Matplotlib's font lookup cache during application import, before
+# the first PDF request can compete with Render's health checks.
+font_manager.findfont("DejaVu Sans")
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from sklearn.ensemble import IsolationForest
@@ -369,8 +375,6 @@ async def generate_report(
 ):
     import json
     from datetime import datetime, timezone
-    import matplotlib
-    matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.ticker import FuncFormatter
     from reportlab.lib import colors
