@@ -152,3 +152,31 @@ def test_report_generates_pdf_with_only_requested_sections():
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("application/pdf")
     assert response.content.startswith(b"%PDF")
+
+
+def test_overview_accepts_multiple_categorized_money_columns():
+    rows = ["date,sales,refunds,rent,payroll"]
+    start = pd.Timestamp("2026-01-01")
+    for i in range(40):
+        day = (start + pd.Timedelta(days=i)).date()
+        rows.append(f"{day},1200,50,300,400")
+    response = client.post(
+        "/api/overview",
+        files={"file": ("transactions.csv", "\\n".join(rows).encode(), "text/csv")},
+        data={
+            "date_col": "date",
+            "amount_col": "sales",
+            "amount_mappings": __import__("json").dumps([
+                {"column": "sales", "kind": "income"},
+                {"column": "refunds", "kind": "expense"},
+                {"column": "rent", "kind": "expense"},
+                {"column": "payroll", "kind": "expense"},
+            ]),
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["income"] == 48000
+    assert body["expenses"] == 30000
+    assert body["net_cash_flow"] == 18000
+    assert body["valid_transactions"] == 160
