@@ -20,7 +20,7 @@ LabLens helps small businesses and finance teams review transaction records, ide
 - **Financial trend prediction:** daily aggregation and a Ridge trend model with weekday effects.
 - **Holdout evaluation:** chronological validation compared with last-day and weekly seasonal baselines.
 - **Transaction register:** searchable view of uploaded records.
-- **Reports:** downloadable Markdown summary, cleaned transaction data, and forecast CSV.
+- **Reports:** downloadable PDF financial review with charts, containing only analyses run by the user, plus cleaned transaction data and forecast CSV.
 
 ## CSV format
 
@@ -32,10 +32,10 @@ Example:
 
 | date | amount | category |
 |---|---:|---|
-| 2026-01-01 | 1250000 | Sales |
-| 2026-01-01 | -250000 | Supplies |
+| 2026-01-01 | 1250.00 | Sales |
+| 2026-01-01 | -250.00 | Supplies |
 
-The app allows users to map the date and amount columns. Currency is not inferred; values are displayed in the units provided by the uploaded dataset.
+The app allows users to map the date and amount columns. LabLens displays monetary values as US dollars (USD). Uploaded signed amounts are interpreted as USD; convert other currencies before uploading. The app does not perform foreign-exchange conversion.
 
 ## Forecasting methodology
 
