@@ -10,11 +10,13 @@ from sklearn.ensemble import IsolationForest
 from core.finance import forecast_daily_trend, prepare_transactions, transaction_features
 
 app = FastAPI(title="LabLens API", version="0.1.0")
-origins = os.getenv("FRONTEND_ORIGINS", "*").split(",")
+# Render frontend origin(s), comma-separated. Wildcard is supported for
+# this public, stateless API; browser requests do not use cookie credentials.
+origins = [origin.strip().rstrip("/") for origin in os.getenv("FRONTEND_ORIGINS", "*").split(",") if origin.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in origins],
-    allow_credentials=True,
+    allow_origins=origins or ["*"],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
