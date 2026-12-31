@@ -135,6 +135,14 @@ async def forecast(
     if not 7 <= horizon <= 30:
         raise HTTPException(status_code=400, detail="Horizon must be between 7 and 30 days.")
     data = prepare(read_csv(await file.read()), date_col, amount_col)
+    # Keep the same calendar window for every metric. Otherwise, income or
+    # expense series can start/end later than the transaction dataset when
+    # the first/last days contain no transactions of that sign.
+    calendar = pd.date_range(
+        data["_date"].min().floor("D"),
+        data["_date"].max().floor("D"),
+        freq="D",
+    )
     if metric == "Net cash flow":
         values = data.groupby(data["_date"].dt.floor("D"))["_amount"].sum()
     elif metric == "Income":
@@ -143,7 +151,17 @@ async def forecast(
     else:
         negative = data[data["_amount"] < 0]
         values = -negative.groupby(negative["_date"].dt.floor("D"))["_amount"].sum()
-    series = values.rename("amount").asfreq("D", fill_value=0).rename_axis("_date").reset_index()
+
+    values = values.reindex(calendar, fill_value=0.0)
+    series = values.rename("amount").rename_axis("_date").reset_index()
+    if len(series) < 35:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Forecasting requires at least 35 calendar days of transaction history. "
+                f"This dataset contains {len(series)} days. Upload a dataset covering a longer period."
+            ),
+        )
     try:
         result = forecast_daily_trend(series, horizon)
     except ValueError as exc:
