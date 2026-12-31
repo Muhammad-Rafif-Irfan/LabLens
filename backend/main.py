@@ -30,12 +30,36 @@ def read_csv(contents: bytes) -> pd.DataFrame:
     return frame
 
 
-def prepare(frame: pd.DataFrame, date_col: str, amount_col: str) -> pd.DataFrame:
-    if date_col not in frame.columns or amount_col not in frame.columns:
-        raise HTTPException(status_code=400, detail="Selected date or amount column was not found.")
-    data = prepare_transactions(frame, date_col, amount_col)
-    if len(data) < 10:
-        raise HTTPException(status_code=400, detail="At least 10 valid dated transactions are required.")
+def prepare(frame: pd.DataFrame, date_col: str, amount_col: str, amount_mappings: str = "") -> pd.DataFrame:
+    import json
+    if date_col not in frame.columns:
+        raise HTTPException(status_code=400, detail="Selected date column was not found.")
+    try:
+        mappings = json.loads(amount_mappings) if amount_mappings else []
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="Amount column mappings must be valid JSON.")
+    if mappings:
+        if not isinstance(mappings, list) or len(mappings) > 30:
+            raise HTTPException(status_code=400, detail="Select between 1 and 30 monetary columns.")
+        parts = []
+        for item in mappings:
+            if not isinstance(item, dict) or item.get("column") not in frame.columns or item.get("kind") not in {"signed", "income", "expense"}:
+                raise HTTPException(status_code=400, detail="Each monetary column needs a valid column and category.")
+            part = pd.DataFrame({"_date": pd.to_datetime(frame[date_col], errors="coerce"), "_amount": pd.to_numeric(frame[item["column"]], errors="coerce")})
+            part = part.dropna(subset=["_date", "_amount"])
+            if item["kind"] == "income": part["_amount"] = part["_amount"].abs()
+            elif item["kind"] == "expense": part["_amount"] = -part["_amount"].abs()
+            part["category"] = str(item["column"])
+            parts.append(part)
+        data = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=["_date", "_amount", "category"])
+        data = data.replace([np.inf, -np.inf], np.nan).dropna(subset=["_amount"])
+        data["_date"] = pd.to_datetime(data["_date"]).dt.tz_localize(None)
+        data = data.sort_values("_date").reset_index(drop=True)
+    else:
+        if amount_col not in frame.columns: raise HTTPException(status_code=400, detail="Selected amount column was not found.")
+        data = prepare_transactions(frame, date_col, amount_col)
+        data["category"] = "Uncategorized"
+    if len(data) < 10: raise HTTPException(status_code=400, detail="At least 10 valid dated transactions are required.")
     return data
 
 
@@ -80,9 +104,10 @@ async def overview(
     file: UploadFile = File(...),
     date_col: str = Form(...),
     amount_col: str = Form(...),
+    amount_mappings: str = Form(""),
 ):
     frame = read_csv(await file.read())
-    data = prepare(frame, date_col, amount_col)
+    data = prepare(frame, date_col, amount_col, amount_mappings)
     income = float(data.loc[data["_amount"] > 0, "_amount"].sum())
     expenses = float(abs(data.loc[data["_amount"] < 0, "_amount"].sum()))
     daily = data.set_index("_date")["_amount"].resample("D").sum()
@@ -105,11 +130,12 @@ async def anomalies(
     file: UploadFile = File(...),
     date_col: str = Form(...),
     amount_col: str = Form(...),
+    amount_mappings: str = Form(""),
     contamination: float = Form(0.02),
 ):
     if not 0.005 <= contamination <= 0.10:
         raise HTTPException(status_code=400, detail="Contamination must be between 0.005 and 0.10.")
-    data = prepare(read_csv(await file.read()), date_col, amount_col)
+    data = prepare(read_csv(await file.read()), date_col, amount_col, amount_mappings)
     model = IsolationForest(n_estimators=200, contamination=contamination, random_state=42, n_jobs=-1)
     labels = model.fit_predict(transaction_features(data))
     scores = model.decision_function(transaction_features(data))
@@ -132,6 +158,7 @@ async def scenario(
     file: UploadFile = File(...),
     date_col: str = Form(...),
     amount_col: str = Form(...),
+    amount_mappings: str = Form(""),
     horizon: int = Form(14),
     scenario_events: str = Form("[]"),
 ):
