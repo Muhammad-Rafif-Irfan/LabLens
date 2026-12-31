@@ -375,6 +375,8 @@ async def generate_report(
 ):
     import json
     from datetime import datetime, timezone
+    import matplotlib
+    matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.ticker import FuncFormatter
     from reportlab.lib import colors
@@ -429,11 +431,9 @@ async def generate_report(
         for category, group in anomaly_data.groupby("category", dropna=False):
             count = int((group["status"] == "Review").sum())
             summary.append({"category": str(category), "total": int(len(group)), "flagged": count})
-        timeline = flagged.assign(day=flagged["_date"].dt.strftime("%Y-%m-%d")).groupby(["day", "category"]).size().unstack(fill_value=0)
         results["anomalies"] = {
             "count": int(len(flagged)), "total": len(data),
-            "rows": flagged.sort_values("score").head(500), "summary": summary, "methods": methods,
-            "timeline": timeline,
+            "rows": flagged.sort_values("score").head(12), "summary": summary, "methods": methods,
         }
     if selected["forecast"]:
         if metric not in {"Net cash flow", "Income", "Expenses"} or not 7 <= horizon <= 30:
@@ -449,24 +449,9 @@ async def generate_report(
             values = -subset.groupby(subset["_date"].dt.floor("D"))["_amount"].sum()
         series = values.reindex(calendar, fill_value=0.0).rename("amount").rename_axis("_date").reset_index()
         try:
-            forecast_result = forecast_daily_trend(series, horizon)
+            results["forecast"] = {"metric": metric, **forecast_daily_trend(series, horizon)}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
-        column_forecasts = []
-        for mapping_item in (json.loads(amount_mappings) if amount_mappings else []):
-            column_name = str(mapping_item["column"])
-            category_rows = data[data["category"] == column_name]
-            category_values = category_rows.groupby(category_rows["_date"].dt.floor("D"))["_amount"].sum()
-            if mapping_item["kind"] == "expense":
-                category_values = -category_values
-            category_values = category_values.reindex(calendar, fill_value=0.0)
-            category_series = category_values.rename("amount").rename_axis("_date").reset_index()
-            try:
-                category_result = forecast_daily_trend(category_series, horizon)
-                column_forecasts.append({"column": column_name, "kind": mapping_item["kind"], "future": [{"date": row.date.strftime("%Y-%m-%d"), "predicted_amount": float(row.predicted_amount)} for row in category_result["future"].itertuples()]})
-            except ValueError:
-                continue
-        results["forecast"] = {"metric": metric, **forecast_result, "column_forecasts": column_forecasts}
     if selected["scenario"]:
         if not isinstance(events, list) or not events or not 7 <= scenario_horizon <= 30:
             raise HTTPException(status_code=400, detail="A completed scenario with valid events is required.")
@@ -546,7 +531,6 @@ async def generate_report(
             "base_net": float(base_income - base_expenses), "net": float(scenario_income - scenario_expenses),
             "events": events,
             "category_totals": [{"category": category, "kind": item["kind"], "baseline": float(item["baseline"].sum()), "scenario": float(item["scenario"].sum()), "impact": float(item["scenario"].sum() - item["baseline"].sum())} for category, item in category_results.items()],
-            "category_daily": [{"date": day.strftime("%Y-%m-%d"), "category": category, "kind": item["kind"], "baseline": float(item["baseline"][i]), "scenario": float(item["scenario"][i])} for category, item in category_results.items() for i, day in enumerate(dates)],
         }
 
 
@@ -586,8 +570,7 @@ async def generate_report(
         table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,-1),colors.HexColor("#f5f7fb")),("TEXTCOLOR",(0,0),(-1,-1),colors.HexColor("#34445d")),("FONTNAME",(0,0),(-1,-1),"Helvetica"),("FONTSIZE",(0,0),(-1,-1),8),("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("LEFTPADDING",(0,0),(-1,-1),7),("RIGHTPADDING",(0,0),(-1,-1),7),("TOPPADDING",(0,0),(-1,-1),8),("BOTTOMPADDING",(0,0),(-1,-1),8)]))
         story.extend([table, Spacer(1, 4*mm)])
         fig, ax = plt.subplots(figsize=(9,3.5))
-        ax.plot(item["daily"].index, item["daily"].values, linewidth=2, color="#315ee8")
-        ax.fill_between(item["daily"].index, np.asarray(item["daily"].values, dtype=float), 0, color="#315ee8", alpha=.14)
+        ax.plot(item["daily"].index, item["daily"].values, linewidth=1.8, color="#315ee8")
         ax.axhline(0, color="#9aa6b6", linewidth=.8)
         dollar_axis(ax)
         ax.set_title("Daily net cash flow", loc="left", fontsize=11, color="#203454")
@@ -598,39 +581,14 @@ async def generate_report(
         item = results["anomalies"]
         story.append(Paragraph("Anomaly investigation", styles["Section"]))
         story.append(Paragraph(f"{item['count']} of {item['total']} transactions were flagged for human review ({item['count']/item['total']*100:.1f}%). Flags are review leads, not proof of fraud.", styles["BodySmall"]))
-        summary_rows = [["Monetary category", "Transactions", "Flagged"]]
-        for entry in item["summary"]:
-            summary_rows.append([entry["category"][:38], str(entry["total"]), str(entry["flagged"])])
-        summary_table = Table(summary_rows, colWidths=[82*mm, 35*mm, 35*mm], repeatRows=1)
-        summary_table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0fa")),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("FONTSIZE",(0,0),(-1,-1),8),("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#f8fafd")]),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)]))
-        story.extend([summary_table, Spacer(1, 3*mm), Paragraph("Isolation Forest is fitted independently for each category with at least 10 transactions. Categories below that threshold are not scored.", styles["Subtle"])])
-        if len(item["timeline"]):
+        if len(item["rows"]):
             fig, ax = plt.subplots(figsize=(9,3.3))
-            palette = ["#315ee8", "#16a37c", "#d68a32", "#8a69d6", "#d45d79"]
-            for index, category in enumerate(item["timeline"].columns):
-                ax.plot(item["timeline"].index, item["timeline"][category], marker=None, linewidth=1.8, label=str(category), color=palette[index % len(palette)])
-            ax.set_title("Flagged activity by category", loc="left", fontsize=11, color="#203454")
-            ax.set_ylabel("Flagged transactions", fontsize=8, color="#718096")
-            ax.legend(frameon=False, fontsize=7, ncol=2)
+            ax.scatter(item["rows"]["_date"], item["rows"]["_amount"], s=20, color="#d97757", alpha=.8)
+            ax.set_title("Highest-priority flagged transactions", loc="left", fontsize=11, color="#203454")
+            dollar_axis(ax)
             ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelrotation=25, labelsize=7); ax.tick_params(axis="y", labelsize=7)
             for spine in ax.spines.values(): spine.set_visible(False)
             story.append(chart_image(fig))
-            for category, category_rows in item["rows"].groupby("category"):
-                scores = category_rows["score"].dropna().to_numpy(dtype=float)
-                if not len(scores):
-                    continue
-                low, high = float(scores.min()), float(scores.max())
-                edges = np.linspace(low, high if high > low else low + 1e-6, 6)
-                counts, _ = np.histogram(scores, bins=edges)
-                fig, ax = plt.subplots(figsize=(9,2.8))
-                labels = [f"{edges[i]:.3f}" for i in range(5)]
-                palette_color = "#5478df"
-                ax.bar(labels, counts, color=palette_color, width=.72)
-                ax.set_title(f"{category} · anomaly score distribution", loc="left", fontsize=10, color="#203454")
-                ax.set_ylabel("Review items", fontsize=8, color="#718096")
-                ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelsize=7); ax.tick_params(axis="y", labelsize=7)
-                for spine in ax.spines.values(): spine.set_visible(False)
-                story.append(chart_image(fig))
             rows = [["Date", "Amount", "Review score"]]
             for _, row in item["rows"].head(8).iterrows():
                 rows.append([row["_date"].strftime("%Y-%m-%d"), money_fmt(row["_amount"]), f"{row['score']:.3f}"])
@@ -642,18 +600,8 @@ async def generate_report(
         story.append(Paragraph("Financial trend forecast", styles["Section"]))
         future = item["future"]
         fig, ax = plt.subplots(figsize=(9,3.5))
-        palette = ["#315ee8", "#16a37c", "#d68a32", "#8a69d6", "#d45d79", "#4e9bb8", "#7b8798", "#b19a42"]
-        category_series = item.get("column_forecasts", [])
-        if category_series:
-            for index, series_item in enumerate(category_series):
-                points = series_item["future"]
-                ax.plot([row["date"] for row in points], [row["predicted_amount"] for row in points], marker=None, linewidth=1.8, label=series_item["column"], color=palette[index % len(palette)])
-            ax.legend(frameon=False, fontsize=7, ncol=2)
-            chart_title = "Category-level financial forecasts"
-        else:
-            ax.plot(future["date"], future["predicted_amount"], marker="o", markersize=3, linewidth=1.8, color="#315ee8", label=item["metric"])
-            chart_title = f"{item['metric']} · {len(future)}-day forecast"
-        ax.set_title(chart_title, loc="left", fontsize=11, color="#203454")
+        ax.plot(future["date"], future["predicted_amount"], marker="o", markersize=3, linewidth=1.8, color="#315ee8")
+        ax.set_title(f"{item['metric']} · {len(future)}-day forecast", loc="left", fontsize=11, color="#203454")
         dollar_axis(ax)
         ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelrotation=25, labelsize=7); ax.tick_params(axis="y", labelsize=7)
         for spine in ax.spines.values(): spine.set_visible(False)
@@ -666,41 +614,19 @@ async def generate_report(
         story.append(Paragraph(f"Baseline net cash flow: {money_fmt(item['base_net'])} &nbsp;&nbsp; Scenario net cash flow: {money_fmt(item['net'])} &nbsp;&nbsp; Net impact: {money_fmt(item['net']-item['base_net'])}", styles["BodySmall"]))
         fig, ax = plt.subplots(figsize=(9,3.5))
         labels = [d.strftime("%d %b") for d in item["dates"]]
-        ax.step(labels, item["baseline"], where="post", label="Baseline net cash flow", linewidth=1.7, color="#8a96aa")
-        ax.step(labels, item["scenario"], where="post", label="Scenario net cash flow", linewidth=2.2, color="#315ee8")
+        ax.step(labels, item["baseline"], where="post", label="Baseline", linewidth=1.7, color="#94a3b8")
+        ax.step(labels, item["scenario"], where="post", label="Scenario", linewidth=2, color="#315ee8")
         ax.set_title("Baseline vs scenario net cash flow", loc="left", fontsize=11, color="#203454")
         dollar_axis(ax)
-        ax.legend(frameon=False, fontsize=7); ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelrotation=25, labelsize=7); ax.tick_params(axis="y", labelsize=7)
+        ax.legend(frameon=False, fontsize=8); ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelrotation=25, labelsize=7); ax.tick_params(axis="y", labelsize=7)
         for spine in ax.spines.values(): spine.set_visible(False)
         story.append(chart_image(fig))
-        category_daily = pd.DataFrame(item["category_daily"])
-        if not category_daily.empty:
-            for category, group in category_daily.groupby("category"):
-                fig, ax = plt.subplots(figsize=(9,3.0))
-                category_dates = pd.to_datetime(group["date"])
-                baseline_values = group["baseline"].to_numpy(dtype=float)
-                scenario_values = group["scenario"].to_numpy(dtype=float)
-                ax.fill_between(category_dates, baseline_values, color="#e9edf3", alpha=.8, label="Baseline")
-                ax.plot(category_dates, baseline_values, color="#9aa5b6", linewidth=1.5)
-                category_color = "#315ee8" if group["kind"].iloc[0] == "income" else "#d68a32"
-                ax.fill_between(category_dates, scenario_values, color=category_color, alpha=.16, label="Scenario")
-                ax.plot(category_dates, scenario_values, color=category_color, linewidth=2, label="Scenario")
-                ax.set_title(f"{category} · baseline versus scenario", loc="left", fontsize=10, color="#203454")
-                dollar_axis(ax); ax.legend(frameon=False, fontsize=7)
-                ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelrotation=25, labelsize=7); ax.tick_params(axis="y", labelsize=7)
-                for spine in ax.spines.values(): spine.set_visible(False)
-                story.append(chart_image(fig))
-        category_rows = [["Category", "Type", "Baseline", "Scenario", "Impact"]]
-        for entry in item["category_totals"]:
-            category_rows.append([entry["category"][:25], entry["kind"].title(), money_fmt(entry["baseline"]), money_fmt(entry["scenario"]), money_fmt(entry["impact"])])
-        category_table = Table(category_rows, colWidths=[43*mm, 24*mm, 34*mm, 34*mm, 33*mm], repeatRows=1)
-        category_table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0fa")),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("FONTSIZE",(0,0),(-1,-1),7),("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)]))
-        event_rows = [["Event", "Category", "Factor", "Dates", "Value"]]
+        event_rows = [["Event", "Factor", "Dates", "Value"]]
         for event in item["events"]:
-            event_rows.append([str(event.get("label") or event["factor"])[:20], str(event.get("category", "—"))[:20], event["factor"].replace("_"," "), f"{event['start_date']} – {event.get('end_date') or event['start_date']}", money_fmt(float(event["value"])) if event["factor"].startswith("one_time") else f"{float(event['value']):+.1f}%"])
-        table = Table(event_rows, colWidths=[30*mm, 35*mm, 34*mm, 47*mm, 22*mm], repeatRows=1)
+            event_rows.append([str(event.get("label") or event["factor"])[:28], event["factor"].replace("_"," "), f"{event['start_date']} – {event.get('end_date') or event['start_date']}", str(event["value"])])
+        table = Table(event_rows, colWidths=[40*mm, 42*mm, 54*mm, 32*mm], repeatRows=1)
         table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0fa")),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("FONTSIZE",(0,0),(-1,-1),7),("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)]))
-        story.extend([Paragraph("Category-level impact", styles["Section"]), category_table, Spacer(1, 3*mm), Paragraph("Applied scenario events", styles["Section"]), table, Paragraph("Scenario values are user-defined assumptions, not causal predictions. Each event is applied only to its selected monetary category.", styles["Subtle"])])
+        story.extend([table, Paragraph("Scenario values are user-defined assumptions, not causal predictions.", styles["Subtle"])])
     story.extend([Spacer(1, 5*mm), Paragraph("Prepared by LabLens · Analytical decision support · Estimates and anomaly flags require human review.", styles["Subtle"])])
     doc.build(story)
     buffer.seek(0)
