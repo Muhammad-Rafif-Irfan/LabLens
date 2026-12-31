@@ -185,7 +185,7 @@ async def scenario(
     expense_base = np.maximum(expense_result["future"]["predicted_amount"].to_numpy(dtype=float), 0.0)
     income_scenario = income_base.copy()
     expense_scenario = expense_base.copy()
-    dates = pd.to_datetime(income_result["future"]["date"]).normalize()
+    dates = pd.DatetimeIndex(pd.to_datetime(income_result["future"]["date"])).normalize()
     applied_events = []
 
     for index, event in enumerate(events):
