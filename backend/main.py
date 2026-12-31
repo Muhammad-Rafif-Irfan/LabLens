@@ -125,6 +125,55 @@ async def overview(
     }
 
 
+@app.post("/api/correlation")
+async def correlation(
+    file: UploadFile = File(...),
+    date_col: str = Form(...),
+    amount_col: str = Form(""),
+    amount_mappings: str = Form(""),
+):
+    import json
+    frame = read_csv(await file.read())
+    if date_col not in frame.columns:
+        raise HTTPException(status_code=400, detail="Selected date column was not found.")
+    try:
+        mappings = json.loads(amount_mappings) if amount_mappings else []
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="Amount column mappings must be valid JSON.")
+    if not isinstance(mappings, list) or len(mappings) < 2:
+        raise HTTPException(status_code=400, detail="Select at least two monetary columns to calculate correlation.")
+    if len(mappings) > 20:
+        raise HTTPException(status_code=400, detail="Correlation supports up to 20 monetary columns at a time.")
+    daily = pd.DataFrame({"_date": pd.to_datetime(frame[date_col], errors="coerce")})
+    selected = []
+    for item in mappings:
+        if not isinstance(item, dict) or item.get("column") not in frame.columns or item.get("kind") not in {"signed", "income", "expense"}:
+            raise HTTPException(status_code=400, detail="Each monetary column needs a valid column and classification.")
+        column = str(item["column"])
+        values = pd.to_numeric(frame[column], errors="coerce")
+        if item["kind"] == "income": values = values.abs()
+        elif item["kind"] == "expense": values = -values.abs()
+        daily[column] = values
+        selected.append(column)
+    daily = daily.dropna(subset=["_date"])
+    daily["_date"] = daily["_date"].dt.floor("D")
+    aggregated = daily.groupby("_date")[selected].sum(min_count=1).fillna(0.0)
+    if len(aggregated) < 3:
+        raise HTTPException(status_code=400, detail="At least three distinct dates are required for correlation analysis.")
+    pearson = aggregated.corr(method="pearson")
+    spearman = aggregated.corr(method="spearman")
+    def matrix_payload(matrix):
+        return [{"column": str(row), "values": [None if pd.isna(matrix.loc[row, col]) else float(matrix.loc[row, col]) for col in selected]} for row in selected]
+    pairs = []
+    for i, first in enumerate(selected):
+        for second in selected[i + 1:]:
+            value = pearson.loc[first, second]
+            rank = spearman.loc[first, second]
+            strength = "Unavailable" if pd.isna(value) else ("Strong" if abs(value) >= .7 else ("Moderate" if abs(value) >= .4 else "Weak"))
+            pairs.append({"first": first, "second": second, "pearson": None if pd.isna(value) else float(value), "spearman": None if pd.isna(rank) else float(rank), "strength": strength})
+    pairs.sort(key=lambda item: abs(item["pearson"]) if item["pearson"] is not None else -1, reverse=True)
+    return {"columns": selected, "observations": int(len(aggregated)), "period_start": aggregated.index.min().strftime("%Y-%m-%d"), "period_end": aggregated.index.max().strftime("%Y-%m-%d"), "pearson": matrix_payload(pearson), "spearman": matrix_payload(spearman), "pairs": pairs}
+
 @app.post("/api/anomalies")
 async def anomalies(
     file: UploadFile = File(...),
