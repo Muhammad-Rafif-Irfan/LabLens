@@ -580,7 +580,8 @@ async def generate_report(
         table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,-1),colors.HexColor("#f5f7fb")),("TEXTCOLOR",(0,0),(-1,-1),colors.HexColor("#34445d")),("FONTNAME",(0,0),(-1,-1),"Helvetica"),("FONTSIZE",(0,0),(-1,-1),8),("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("LEFTPADDING",(0,0),(-1,-1),7),("RIGHTPADDING",(0,0),(-1,-1),7),("TOPPADDING",(0,0),(-1,-1),8),("BOTTOMPADDING",(0,0),(-1,-1),8)]))
         story.extend([table, Spacer(1, 4*mm)])
         fig, ax = plt.subplots(figsize=(9,3.5))
-        ax.plot(item["daily"].index, item["daily"].values, linewidth=1.8, color="#315ee8")
+        ax.plot(item["daily"].index, item["daily"].values, linewidth=2, color="#315ee8")
+        ax.fill_between(item["daily"].index, item["daily"].values.to_numpy(dtype=float), 0, color="#315ee8", alpha=.14)
         ax.axhline(0, color="#9aa6b6", linewidth=.8)
         dollar_axis(ax)
         ax.set_title("Daily net cash flow", loc="left", fontsize=11, color="#203454")
@@ -654,11 +655,14 @@ async def generate_report(
         if not category_daily.empty:
             for category, group in category_daily.groupby("category"):
                 fig, ax = plt.subplots(figsize=(9,3.0))
-                ax.fill_between(group["date"], group["baseline"], color="#e9edf3", alpha=.8, label="Baseline")
-                ax.plot(group["date"], group["baseline"], color="#9aa5b6", linewidth=1.5)
+                category_dates = pd.to_datetime(group["date"])
+                baseline_values = group["baseline"].to_numpy(dtype=float)
+                scenario_values = group["scenario"].to_numpy(dtype=float)
+                ax.fill_between(category_dates, baseline_values, color="#e9edf3", alpha=.8, label="Baseline")
+                ax.plot(category_dates, baseline_values, color="#9aa5b6", linewidth=1.5)
                 category_color = "#315ee8" if group["kind"].iloc[0] == "income" else "#d68a32"
-                ax.fill_between(group["date"], group["scenario"], color=category_color, alpha=.16, label="Scenario")
-                ax.plot(group["date"], group["scenario"], color=category_color, linewidth=2, label="Scenario")
+                ax.fill_between(category_dates, scenario_values, color=category_color, alpha=.16, label="Scenario")
+                ax.plot(category_dates, scenario_values, color=category_color, linewidth=2, label="Scenario")
                 ax.set_title(f"{category} · baseline versus scenario", loc="left", fontsize=10, color="#203454")
                 dollar_axis(ax); ax.legend(frameon=False, fontsize=7)
                 ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelrotation=25, labelsize=7); ax.tick_params(axis="y", labelsize=7)
