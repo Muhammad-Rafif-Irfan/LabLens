@@ -78,3 +78,33 @@ def test_forecast_rejects_short_history_with_clear_message():
     )
     assert response.status_code == 400
     assert "at least 35 calendar days" in response.json()["detail"]
+
+
+def test_scenario_returns_baseline_and_adjusted_cashflow():
+    response = upload(
+        "/api/scenario",
+        date_col="date",
+        amount_col="amount",
+        horizon="7",
+        income_change="-10",
+        expense_change="15",
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["daily"]) == 7
+    assert body["scenario"]["income"] < body["baseline"]["income"]
+    assert body["scenario"]["expenses"] > body["baseline"]["expenses"]
+    assert body["scenario"]["net_cash_flow"] < body["baseline"]["net_cash_flow"]
+
+
+def test_scenario_rejects_change_outside_supported_range():
+    response = upload(
+        "/api/scenario",
+        date_col="date",
+        amount_col="amount",
+        horizon="7",
+        income_change="150",
+        expense_change="0",
+    )
+    assert response.status_code == 400
+    assert "between -100% and 100%" in response.json()["detail"]
