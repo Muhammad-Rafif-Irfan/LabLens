@@ -122,6 +122,80 @@ async def anomalies(
     }
 
 
+@app.post("/api/scenario")
+async def scenario(
+    file: UploadFile = File(...),
+    date_col: str = Form(...),
+    amount_col: str = Form(...),
+    horizon: int = Form(14),
+    income_change: float = Form(0.0),
+    expense_change: float = Form(0.0),
+):
+    if not 7 <= horizon <= 30:
+        raise HTTPException(status_code=400, detail="Horizon must be between 7 and 30 days.")
+    if not -100 <= income_change <= 100:
+        raise HTTPException(status_code=400, detail="Income change must be between -100% and 100%.")
+    if not -100 <= expense_change <= 100:
+        raise HTTPException(status_code=400, detail="Expense change must be between -100% and 100%.")
+
+    data = prepare(read_csv(await file.read()), date_col, amount_col)
+    calendar = pd.date_range(
+        data["_date"].min().floor("D"),
+        data["_date"].max().floor("D"),
+        freq="D",
+    )
+    if len(calendar) < 35:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Scenario analysis requires at least 35 calendar days. This dataset contains {len(calendar)} days.",
+        )
+
+    positive = data[data["_amount"] > 0]
+    negative = data[data["_amount"] < 0]
+    income = positive.groupby(positive["_date"].dt.floor("D"))["_amount"].sum().reindex(calendar, fill_value=0.0)
+    expenses = -negative.groupby(negative["_date"].dt.floor("D"))["_amount"].sum().reindex(calendar, fill_value=0.0)
+    income_series = income.rename("amount").rename_axis("_date").reset_index()
+    expense_series = expenses.rename("amount").rename_axis("_date").reset_index()
+
+    try:
+        income_result = forecast_daily_trend(income_series, horizon)
+        expense_result = forecast_daily_trend(expense_series, horizon)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    income_base = np.maximum(income_result["future"]["predicted_amount"].to_numpy(dtype=float), 0.0)
+    expense_base = np.maximum(expense_result["future"]["predicted_amount"].to_numpy(dtype=float), 0.0)
+    income_factor = 1.0 + income_change / 100.0
+    expense_factor = 1.0 + expense_change / 100.0
+    income_scenario = income_base * income_factor
+    expense_scenario = expense_base * expense_factor
+    dates = income_result["future"]["date"]
+
+    return {
+        "horizon": horizon,
+        "income_change": income_change,
+        "expense_change": expense_change,
+        "baseline": {
+            "income": float(income_base.sum()),
+            "expenses": float(expense_base.sum()),
+            "net_cash_flow": float(income_base.sum() - expense_base.sum()),
+        },
+        "scenario": {
+            "income": float(income_scenario.sum()),
+            "expenses": float(expense_scenario.sum()),
+            "net_cash_flow": float(income_scenario.sum() - expense_scenario.sum()),
+        },
+        "daily": [
+            {
+                "date": pd.Timestamp(date).strftime("%Y-%m-%d"),
+                "baseline_net": float(inc - exp),
+                "scenario_net": float(inc_s - exp_s),
+            }
+            for date, inc, exp, inc_s, exp_s in zip(dates, income_base, expense_base, income_scenario, expense_scenario)
+        ],
+    }
+
+
 @app.post("/api/forecast")
 async def forecast(
     file: UploadFile = File(...),
