@@ -127,6 +127,25 @@ function App() {
     setScenarioEvents(events => [...events, {id:nextEventId, label:"", factor:"income_pct", start_date:start, end_date:start, value:"10"}]);
     setNextEventId(id => id + 1);
   }
+  function loadExampleScenario() {
+    const base = defaultScenarioDate();
+    if (!base) { setError("Upload and inspect a dataset before loading an example."); return; }
+    const at = offset => {
+      const date = new Date(base + "T00:00:00Z");
+      date.setUTCDate(date.getUTCDate() + offset);
+      return date.toISOString().slice(0,10);
+    };
+    const firstId = nextEventId;
+    setScenarioHorizon("14");
+    setScenarioEvents([
+      {id:firstId,label:"Marketing campaign",factor:"income_pct",start_date:at(2),end_date:at(4),value:"25"},
+      {id:firstId+1,label:"Supplier price increase",factor:"expense_pct",start_date:at(6),end_date:at(9),value:"12"},
+      {id:firstId+2,label:"Equipment purchase",factor:"one_time_expense",start_date:at(11),end_date:at(11),value:"3500000"},
+    ]);
+    setNextEventId(firstId+3);
+    setScenario(null);
+    setError("");
+  }
   function updateScenarioEvent(id, patch) {
     setScenarioEvents(events => events.map(event => event.id === id ? {...event,...patch} : event));
   }
@@ -178,7 +197,7 @@ function App() {
       {tab==="What-If Simulator" && <div className="panel">
         <div className="panel-head"><div><h3>Event-based cash flow simulator</h3><small>Build multiple dated business events and inspect their combined impact.</small></div><span className="tag">SCENARIO LAB</span></div>
         <div className="scenario-intro">Add one or more events to specific dates or date ranges. Percentage changes adjust the forecast for the selected period; one-time events add a single cash movement.</div>
-        <div className="scenario-toolbar"><label className="scenario-horizon">Forecast period<select value={scenarioHorizon} onChange={e=>{setScenarioHorizon(e.target.value);setScenario(null);}}>{[7,14,21,30].map(v=><option key={v} value={v}>{v} days</option>)}</select></label><button className="secondary compact" onClick={addScenarioEvent}><Sparkles size={14}/> Add event</button></div>
+        <div className="scenario-toolbar"><label className="scenario-horizon">Forecast period<select value={scenarioHorizon} onChange={e=>{setScenarioHorizon(e.target.value);setScenario(null);}}>{[7,14,21,30].map(v=><option key={v} value={v}>{v} days</option>)}</select></label><div className="scenario-actions"><button className="secondary compact" onClick={loadExampleScenario}><Sparkles size={14}/> Load example</button><button className="secondary compact" onClick={addScenarioEvent}><SlidersHorizontal size={14}/> Add event</button></div></div>
         {!scenarioEvents.length && <div className="scenario-empty"><SlidersHorizontal size={22}/><b>No scenario events yet</b><span>Add a dated event such as a sales campaign, supplier price increase, or one-time purchase.</span><button className="primary compact" onClick={addScenarioEvent}>Create first event</button></div>}
         <div className="scenario-event-list">{scenarioEvents.map((event,index)=><div className="scenario-event" key={event.id}>
           <div className="scenario-event-top"><b>Event {index+1}</b><button className="remove-event" onClick={()=>removeScenarioEvent(event.id)}><X size={14}/> Remove</button></div>
