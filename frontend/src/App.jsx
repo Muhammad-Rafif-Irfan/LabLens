@@ -5,22 +5,29 @@ import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YA
 const API = import.meta.env.VITE_API_URL || "http://localhost:8000";
 const money = (n) => new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(n ?? 0);
 function makeDemoCsv() {
-  const rows = [["date","amount","category","description"]];
+  // One row per day with separate financial categories, so the demo exercises
+  // the same multi-column mapping flow as a real bookkeeping export.
+  const rows = [["date","sales_income","other_income","refunds","rent_expense","payroll_expense","utilities_expense","marketing_expense","inventory_expense"]];
   let seed = 17;
   const rand = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
   for (let day = 0; day < 150; day++) {
-    const date = new Date(Date.UTC(2026, 0, 1 + day));
-    const count = 5 + Math.floor(rand() * 10);
-    for (let i = 0; i < count; i++) {
-      const income = rand() < .28;
-      const amount = (income ? 1 : -1) * (income ? 80 + rand() * 900 : 30 + rand() * 450);
-      rows.push([date.toISOString().slice(0,10), amount.toFixed(2), income ? "Sales" : "Operations", "Synthetic demo transaction"]);
-    }
+    const date = new Date(Date.UTC(2026, 0, 1 + day)).toISOString().slice(0,10);
+    const weekday = new Date(date + "T00:00:00Z").getUTCDay();
+    const weekendFactor = weekday === 0 || weekday === 6 ? .72 : 1;
+    const sales = Math.round((2600 + rand() * 4200) * weekendFactor);
+    const otherIncome = rand() < .13 ? Math.round(180 + rand() * 950) : 0;
+    const refunds = Math.round(rand() * 420);
+    const rent = day % 30 === 0 ? 4200 : 0;
+    const payroll = day % 14 === 0 ? Math.round(3600 + rand() * 900) : 0;
+    const utilities = Math.round(90 + rand() * 210);
+    const marketing = rand() < .22 ? Math.round(250 + rand() * 700) : 0;
+    const inventory = Math.round(500 + rand() * 1250);
+    rows.push([date,sales,otherIncome,refunds,rent,payroll,utilities,marketing,inventory]);
   }
-  [[12500,44],[-9800,91],[18500,127]].forEach(([amount, day]) => {
-    const date = new Date(Date.UTC(2026,0,1+day)).toISOString().slice(0,10);
-    rows.push([date, amount, "Other", "Synthetic unusual demo entry"]);
-  });
+  // A few synthetic outliers are embedded in category columns for anomaly review.
+  rows[46][1] = 18500;
+  rows[93][5] = 12800;
+  rows[129][8] = 9800;
   return rows.map(r => r.join(",")).join("\n");
 }
 
@@ -88,7 +95,13 @@ function App() {
       const result = await postFile("/api/inspect", nextFile);
       setFile(nextFile); setFileName(nextFile.name);
       setOverview(null); setAnomalies(null); setForecast(null); setScenario(null);
-      setMapping({date_col:result.date_col, amount_col:result.amount_col, amount_mappings:result.amount_col ? [{column:result.amount_col,kind:"signed"}] : [], date_candidates:result.date_candidates, numeric_candidates:result.numeric_candidates, start_date:result.start_date, end_date:result.end_date});
+      const demoDefaults = nextFile.name === "lablens_demo_transactions.csv" ? [
+        {column:"sales_income",kind:"income"},{column:"other_income",kind:"income"},
+        {column:"refunds",kind:"expense"},{column:"rent_expense",kind:"expense"},
+        {column:"payroll_expense",kind:"expense"},{column:"utilities_expense",kind:"expense"},
+        {column:"marketing_expense",kind:"expense"},{column:"inventory_expense",kind:"expense"},
+      ].filter(item => result.numeric_candidates.includes(item.column)) : [];
+      setMapping({date_col:result.date_col, amount_col:result.amount_col, amount_mappings:demoDefaults.length ? demoDefaults : (result.amount_col ? [{column:result.amount_col,kind:"signed"}] : []), date_candidates:result.date_candidates, numeric_candidates:result.numeric_candidates, start_date:result.start_date, end_date:result.end_date});
       setPage("workspace");
     } catch(e) { setError(e.message); }
     finally { setBusy(""); }
