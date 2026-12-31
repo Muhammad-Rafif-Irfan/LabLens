@@ -277,7 +277,7 @@ def test_report_forecast_serializes_category_series_for_pdf():
         rows.append(f"{day},{1000 + i * 15},{300 + (i % 7) * 10},{500 + (i % 14) * 8}")
     response = client.post(
         "/api/report",
-        files={"file": ("categories.csv", "\\n".join(rows).encode(), "text/csv")},
+        files={"file": ("categories.csv", "\n".join(rows).encode(), "text/csv")},
         data={
             "date_col": "date",
             "amount_col": "sales_income",
