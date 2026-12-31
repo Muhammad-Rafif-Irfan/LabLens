@@ -585,7 +585,6 @@ async def forecast(
     import json
     mappings = json.loads(amount_mappings) if amount_mappings else []
     column_forecasts = []
-    raw_frame = read_csv(await file.read()) if False else None
     # The uploaded stream was consumed above, so reconstruct the raw frame from
     # the already prepared category rows (one category per mapped source column).
     if mappings:
