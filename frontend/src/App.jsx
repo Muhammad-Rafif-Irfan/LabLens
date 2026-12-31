@@ -71,6 +71,7 @@ function App() {
   const [fileName,setFileName] = useState("");
   const [mapping,setMapping] = useState(null);
   const [overview,setOverview] = useState(null);
+  const [correlation,setCorrelation] = useState(null);
   const [anomalies,setAnomalies] = useState(null);
   const [forecast,setForecast] = useState(null);
   const [scenario,setScenario] = useState(null);
@@ -94,7 +95,7 @@ function App() {
     try {
       const result = await postFile("/api/inspect", nextFile);
       setFile(nextFile); setFileName(nextFile.name);
-      setOverview(null); setAnomalies(null); setForecast(null); setScenario(null);
+      setOverview(null); setCorrelation(null); setAnomalies(null); setForecast(null); setScenario(null);
       const demoDefaults = nextFile.name === "lablens_demo_transactions.csv" ? [
         {column:"sales_income",kind:"income"},{column:"other_income",kind:"income"},
         {column:"refunds",kind:"expense"},{column:"rent_expense",kind:"expense"},
@@ -117,6 +118,16 @@ function App() {
     catch(e) { setError(e.message); }
     finally { setBusy(""); }
   }
+  async function runCorrelation() {
+    if (!file || !mapping) return;
+    const selected = mapping.amount_mappings || [];
+    if (selected.length < 2) { setError("Select at least two monetary columns in Dataset mapping to calculate correlation."); return; }
+    setBusy("Calculating daily column correlations"); setError("");
+    try { setCorrelation(await postFile("/api/correlation",file,{date_col:mapping.date_col,amount_col:mapping.amount_col,amount_mappings:JSON.stringify(selected)})); }
+    catch(e) { setError(e.message); }
+    finally { setBusy(""); }
+  }
+
   async function runAnomalies() {
     setBusy("Analyzing transaction patterns"); setError("");
     try { setAnomalies(await postFile("/api/anomalies",file,{...mapping,amount_mappings:JSON.stringify(mapping.amount_mappings || []),contamination})); }
@@ -257,7 +268,7 @@ function App() {
       {error && <div className="error"><CircleAlert size={18}/>{error}<button onClick={()=>setError("")}><X size={16}/></button></div>}
       {busy && <div className="busy"><span className="spinner"/>{busy}…</div>}
       {!file && <section className="empty-state"><div className="empty-icon"><FileSpreadsheet size={27}/></div><h2>Choose a dataset to get started</h2><p>Your financial workspace stays empty until you upload your own records or explicitly load the synthetic demo.</p><div className="empty-actions"><label className="primary">Upload your CSV <input type="file" accept=".csv,text/csv" onChange={e=>chooseFile(e.target.files?.[0])}/></label><button className="secondary" onClick={useDemo}>Load demo CSV dataset</button></div><small>Required: a date/time column and a numeric signed amount column (income positive, expenses negative).</small></section>}
-      {file && <><section className="mapping">
+      {file && <>{tab==="Overview" && <section className="mapping">
         <div className="mapping-heading"><div><b>Dataset mapping</b><small>Select the date field and map one or more money columns into income or expense categories.</small></div><button className="primary compact" onClick={loadOverview}>Analyze dataset <ArrowRight size={15}/></button></div>
         <div className="mapping-fields multi-mapping"><label>Date column<select value={mapping?.date_col||""} onChange={e=>setMapping({...mapping,date_col:e.target.value})}>{(mapping?.date_candidates||[]).map(c=><option key={c}>{c}</option>)}</select></label></div>
         <div className="amount-mapping-head"><span>MONETARY COLUMN</span><span>CLASSIFICATION</span><span>INCLUDE</span></div>
