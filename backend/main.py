@@ -185,12 +185,22 @@ async def anomalies(
     if not 0.005 <= contamination <= 0.10:
         raise HTTPException(status_code=400, detail="Contamination must be between 0.005 and 0.10.")
     data = prepare(read_csv(await file.read()), date_col, amount_col, amount_mappings)
-    model = IsolationForest(n_estimators=200, contamination=contamination, random_state=42, n_jobs=-1)
-    labels = model.fit_predict(transaction_features(data))
-    scores = model.decision_function(transaction_features(data))
     result = data.copy()
-    result["status"] = np.where(labels == -1, "Review", "Typical")
-    result["anomaly_score"] = scores
+    result["status"] = "Typical"
+    result["anomaly_score"] = np.nan
+    methods = []
+    for category, indices in result.groupby("category").groups.items():
+        group = result.loc[indices]
+        features = transaction_features(group)
+        if len(group) < 10:
+            methods.append({"category": str(category), "method": "insufficient_samples", "count": int(len(group))})
+            continue
+        model = IsolationForest(n_estimators=200, contamination=contamination, random_state=42, n_jobs=-1)
+        labels = model.fit_predict(features)
+        scores = model.decision_function(features)
+        result.loc[indices, "status"] = np.where(labels == -1, "Review", "Typical")
+        result.loc[indices, "anomaly_score"] = scores
+        methods.append({"category": str(category), "method": "category_isolation_forest", "count": int(len(group))})
     result["date"] = result["_date"].dt.strftime("%Y-%m-%d %H:%M")
     result["amount"] = result["_amount"]
     flagged = result[result["status"] == "Review"].copy()
@@ -198,21 +208,19 @@ async def anomalies(
     for category, group in result.groupby("category", dropna=False):
         category_flagged = group[group["status"] == "Review"]
         category_summary.append({
-            "category": str(category),
-            "total_count": int(len(group)),
+            "category": str(category), "total_count": int(len(group)),
             "flagged_count": int(len(category_flagged)),
             "flagged_share": float(len(category_flagged) / len(group) * 100) if len(group) else 0.0,
             "average_score": float(category_flagged["anomaly_score"].mean()) if len(category_flagged) else None,
         })
     category_summary.sort(key=lambda item: item["flagged_count"], reverse=True)
     timeline = flagged.assign(day=flagged["_date"].dt.strftime("%Y-%m-%d")).groupby(["day", "category"]).size().reset_index(name="count")
-    rows = flagged.sort_values("anomaly_score").head(200)
+    rows = flagged.sort_values("anomaly_score").head(500)
     return {
-        "flagged_count": int((labels == -1).sum()),
-        "total_count": int(len(data)),
-        "contamination": float(contamination),
-        "category_summary": category_summary,
+        "flagged_count": int(len(flagged)), "total_count": int(len(data)),
+        "contamination": float(contamination), "category_summary": category_summary,
         "category_timeline": [{"date": row.day, "category": str(row.category), "count": int(row.count)} for row in timeline.itertuples()],
+        "category_methods": methods,
         "review": rows.drop(columns=["_date", "_amount"], errors="ignore").replace({np.nan: None}).to_dict(orient="records"),
     }
 
@@ -233,14 +241,30 @@ async def scenario(
         raise HTTPException(status_code=400, detail="Horizon must be between 7 and 30 days.")
     try:
         events = json.loads(scenario_events or "[]")
+        mappings = json.loads(amount_mappings or "[]")
     except json.JSONDecodeError:
-        raise HTTPException(status_code=400, detail="Scenario events must be valid JSON.")
+        raise HTTPException(status_code=400, detail="Scenario events and amount mappings must be valid JSON.")
     if not isinstance(events, list) or len(events) > 30:
         raise HTTPException(status_code=400, detail="Provide between 0 and 30 scenario events.")
-    allowed_factors = {"income_pct", "expense_pct", "one_time_income", "one_time_expense"}
+    data = prepare(read_csv(await file.read()), date_col, amount_col, amount_mappings)
+    if not mappings:
+        mappings = [{"column": "Uncategorized", "kind": "signed"}]
+    category_kind = {}
+    for item in mappings:
+        col, kind = str(item.get("column")), item.get("kind")
+        if kind not in {"income", "expense", "signed"}:
+            raise HTTPException(status_code=400, detail="Invalid monetary category mapping.")
+        category_kind[col] = kind
+    if any(not isinstance(event, dict) or event.get("factor") not in {"income_pct", "expense_pct", "one_time_income", "one_time_expense"} for event in events):
+        raise HTTPException(status_code=400, detail="Each scenario event needs a supported financial factor.")
     for index, event in enumerate(events):
-        if not isinstance(event, dict) or event.get("factor") not in allowed_factors:
-            raise HTTPException(status_code=400, detail=f"Scenario event {index + 1} has an unsupported factor.")
+        category = event.get("category")
+        if category not in category_kind:
+            raise HTTPException(status_code=400, detail=f"Scenario event {index + 1} must target a mapped monetary category.")
+        expected = "income" if event["factor"] in {"income_pct", "one_time_income"} else "expense"
+        kind = category_kind[category]
+        if kind != expected and kind != "signed":
+            raise HTTPException(status_code=400, detail=f"Scenario event {index + 1} targets a category with the wrong financial type.")
         try:
             start_day = date.fromisoformat(event.get("start_date", ""))
             end_day = date.fromisoformat(event.get("end_date") or event.get("start_date", ""))
@@ -249,86 +273,69 @@ async def scenario(
             raise HTTPException(status_code=400, detail=f"Scenario event {index + 1} has an invalid date or value.")
         if end_day < start_day:
             raise HTTPException(status_code=400, detail=f"Scenario event {index + 1} ends before it starts.")
-        if event["factor"] in {"income_pct", "expense_pct"} and not -100 <= value <= 300:
+        if event["factor"].endswith("_pct") and not -100 <= value <= 300:
             raise HTTPException(status_code=400, detail="Percentage changes must be between -100% and 300%.")
-        if event["factor"] in {"one_time_income", "one_time_expense"} and not 0 <= value <= 1_000_000_000_000:
-            raise HTTPException(status_code=400, detail="One-time amounts must be between 0 and 1 trillion.")
-        if event["factor"] in {"one_time_income", "one_time_expense"} and start_day != end_day:
-            raise HTTPException(status_code=400, detail="One-time transactions must use a single date.")
+        if event["factor"].startswith("one_time") and (not 0 <= value <= 1_000_000_000_000 or start_day != end_day):
+            raise HTTPException(status_code=400, detail="One-time amounts must be non-negative and use a single date.")
 
-    data = prepare(read_csv(await file.read()), date_col, amount_col, amount_mappings)
     calendar = pd.date_range(data["_date"].min().floor("D"), data["_date"].max().floor("D"), freq="D")
     if len(calendar) < 35:
         raise HTTPException(status_code=400, detail=f"Scenario analysis requires at least 35 calendar days. This dataset contains {len(calendar)} days.")
-
-    positive = data[data["_amount"] > 0]
-    negative = data[data["_amount"] < 0]
-    income = positive.groupby(positive["_date"].dt.floor("D"))["_amount"].sum().reindex(calendar, fill_value=0.0)
-    expenses = -negative.groupby(negative["_date"].dt.floor("D"))["_amount"].sum().reindex(calendar, fill_value=0.0)
-    income_series = income.rename("amount").rename_axis("_date").reset_index()
-    expense_series = expenses.rename("amount").rename_axis("_date").reset_index()
-    try:
-        income_result = forecast_daily_trend(income_series, horizon)
-        expense_result = forecast_daily_trend(expense_series, horizon)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-    income_base = np.maximum(income_result["future"]["predicted_amount"].to_numpy(dtype=float), 0.0)
-    expense_base = np.maximum(expense_result["future"]["predicted_amount"].to_numpy(dtype=float), 0.0)
-    income_scenario = income_base.copy()
-    expense_scenario = expense_base.copy()
-    dates = pd.DatetimeIndex(pd.to_datetime(income_result["future"]["date"])).normalize()
+    dates = None
+    category_results = {}
     applied_events = []
-
+    for category, group in data.groupby("category"):
+        kind = category_kind.get(str(category), "signed")
+        daily_raw = group.assign(day=group["_date"].dt.floor("D")).groupby("day")["_amount"].sum().reindex(calendar, fill_value=0.0)
+        effective_kind = kind
+        if kind == "signed":
+            effective_kind = "income" if daily_raw.sum() >= 0 else "expense"
+        values = daily_raw if effective_kind == "income" else -daily_raw
+        values = values.clip(lower=0)
+        series = values.rename("amount").rename_axis("_date").reset_index()
+        try:
+            predicted = forecast_daily_trend(series, horizon)["future"]
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Category {category}: {exc}")
+        base = np.maximum(predicted["predicted_amount"].to_numpy(dtype=float), 0.0)
+        if dates is None:
+            dates = pd.DatetimeIndex(pd.to_datetime(predicted["date"])).normalize()
+        category_results[str(category)] = {"kind": effective_kind, "baseline": base, "scenario": base.copy()}
     for index, event in enumerate(events):
+        category = event["category"]
+        if category not in category_results:
+            raise HTTPException(status_code=400, detail=f"Scenario event {index + 1} refers to an unavailable category.")
         start_day = pd.Timestamp(event["start_date"])
         end_day = pd.Timestamp(event.get("end_date") or event["start_date"])
         mask = (dates >= start_day) & (dates <= end_day)
-        factor = event["factor"]
-        value = float(event["value"])
         if not mask.any():
             raise HTTPException(status_code=400, detail=f"Scenario event {index + 1} is outside the forecast period.")
-        if factor == "income_pct":
-            income_scenario[mask] *= 1.0 + value / 100.0
-        elif factor == "expense_pct":
-            expense_scenario[mask] *= 1.0 + value / 100.0
-        elif factor == "one_time_income":
-            income_scenario[mask] += value
+        target = category_results[category]["scenario"]
+        factor, value = event["factor"], float(event["value"])
+        if factor.endswith("_pct"):
+            target[mask] *= 1.0 + value / 100.0
         else:
-            expense_scenario[mask] += value
-        applied_events.append({
-            "label": str(event.get("label") or factor.replace("_", " ").title())[:80],
-            "factor": factor,
-            "start_date": start_day.strftime("%Y-%m-%d"),
-            "end_date": end_day.strftime("%Y-%m-%d"),
-            "value": value,
-        })
-
+            target[mask] += value
+        applied_events.append({"label": str(event.get("label") or factor.replace("_", " ").title())[:80], "category": category, "factor": factor, "start_date": start_day.strftime("%Y-%m-%d"), "end_date": end_day.strftime("%Y-%m-%d"), "value": value})
     daily = []
+    category_daily = []
+    total_income_base = np.zeros(len(dates)); total_expense_base = np.zeros(len(dates))
+    total_income_scenario = np.zeros(len(dates)); total_expense_scenario = np.zeros(len(dates))
+    for category, item in category_results.items():
+        sign = 1 if item["kind"] == "income" else -1
+        if sign == 1:
+            total_income_base += item["baseline"]; total_income_scenario += item["scenario"]
+        else:
+            total_expense_base += item["baseline"]; total_expense_scenario += item["scenario"]
+        for i, day in enumerate(dates):
+            category_daily.append({"date": day.strftime("%Y-%m-%d"), "category": category, "kind": item["kind"], "baseline": float(item["baseline"][i]), "scenario": float(item["scenario"][i])})
     for i, day in enumerate(dates):
-        daily.append({
-            "date": day.strftime("%Y-%m-%d"),
-            "baseline_income": float(income_base[i]),
-            "baseline_expenses": float(expense_base[i]),
-            "baseline_net": float(income_base[i] - expense_base[i]),
-            "scenario_income": float(income_scenario[i]),
-            "scenario_expenses": float(expense_scenario[i]),
-            "scenario_net": float(income_scenario[i] - expense_scenario[i]),
-            "difference": float((income_scenario[i] - expense_scenario[i]) - (income_base[i] - expense_base[i])),
-        })
+        daily.append({"date": day.strftime("%Y-%m-%d"), "baseline_income": float(total_income_base[i]), "baseline_expenses": float(total_expense_base[i]), "baseline_net": float(total_income_base[i]-total_expense_base[i]), "scenario_income": float(total_income_scenario[i]), "scenario_expenses": float(total_expense_scenario[i]), "scenario_net": float(total_income_scenario[i]-total_expense_scenario[i]), "difference": float((total_income_scenario[i]-total_expense_scenario[i])-(total_income_base[i]-total_expense_base[i]))})
     return {
-        "horizon": horizon,
-        "events": applied_events,
-        "baseline": {
-            "income": float(income_base.sum()),
-            "expenses": float(expense_base.sum()),
-            "net_cash_flow": float(income_base.sum() - expense_base.sum()),
-        },
-        "scenario": {
-            "income": float(income_scenario.sum()),
-            "expenses": float(expense_scenario.sum()),
-            "net_cash_flow": float(income_scenario.sum() - expense_scenario.sum()),
-        },
+        "horizon": horizon, "events": applied_events, "category_daily": category_daily,
+        "category_totals": [{"category": category, "kind": item["kind"], "baseline": float(item["baseline"].sum()), "scenario": float(item["scenario"].sum()), "impact": float(item["scenario"].sum()-item["baseline"].sum())} for category,item in category_results.items()],
+        "baseline": {"income": float(total_income_base.sum()), "expenses": float(total_expense_base.sum()), "net_cash_flow": float(total_income_base.sum()-total_expense_base.sum())},
+        "scenario": {"income": float(total_income_scenario.sum()), "expenses": float(total_expense_scenario.sum()), "net_cash_flow": float(total_income_scenario.sum()-total_expense_scenario.sum())},
         "daily": daily,
     }
 
