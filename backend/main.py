@@ -426,7 +426,7 @@ async def generate_report(
         timeline = flagged.assign(day=flagged["_date"].dt.strftime("%Y-%m-%d")).groupby(["day", "category"]).size().unstack(fill_value=0)
         results["anomalies"] = {
             "count": int(len(flagged)), "total": len(data),
-            "rows": flagged.sort_values("score").head(12), "summary": summary, "methods": methods,
+            "rows": flagged.sort_values("score").head(500), "summary": summary, "methods": methods,
             "timeline": timeline,
         }
     if selected["forecast"]:
@@ -609,6 +609,22 @@ async def generate_report(
             ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelrotation=25, labelsize=7); ax.tick_params(axis="y", labelsize=7)
             for spine in ax.spines.values(): spine.set_visible(False)
             story.append(chart_image(fig))
+            for category, category_rows in item["rows"].groupby("category"):
+                scores = category_rows["score"].dropna().to_numpy(dtype=float)
+                if not len(scores):
+                    continue
+                low, high = float(scores.min()), float(scores.max())
+                edges = np.linspace(low, high if high > low else low + 1e-6, 6)
+                counts, _ = np.histogram(scores, bins=edges)
+                fig, ax = plt.subplots(figsize=(9,2.8))
+                labels = [f"{edges[i]:.3f}" for i in range(5)]
+                palette_color = "#5478df"
+                ax.bar(labels, counts, color=palette_color, width=.72)
+                ax.set_title(f"{category} · anomaly score distribution", loc="left", fontsize=10, color="#203454")
+                ax.set_ylabel("Review items", fontsize=8, color="#718096")
+                ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelsize=7); ax.tick_params(axis="y", labelsize=7)
+                for spine in ax.spines.values(): spine.set_visible(False)
+                story.append(chart_image(fig))
             rows = [["Date", "Amount", "Review score"]]
             for _, row in item["rows"].head(8).iterrows():
                 rows.append([row["_date"].strftime("%Y-%m-%d"), money_fmt(row["_amount"]), f"{row['score']:.3f}"])
