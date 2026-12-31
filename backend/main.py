@@ -241,6 +241,214 @@ async def scenario(
     }
 
 
+@app.post("/api/report")
+async def generate_report(
+    file: UploadFile = File(...),
+    date_col: str = Form(...),
+    amount_col: str = Form(...),
+    report_sections: str = Form("{}"),
+    contamination: float = Form(0.02),
+    metric: str = Form("Net cash flow"),
+    horizon: int = Form(14),
+    scenario_events: str = Form("[]"),
+):
+    import json
+    from datetime import datetime, timezone
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_LEFT
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image, PageBreak, KeepTogether
+
+    try:
+        sections = json.loads(report_sections or "{}")
+        events = json.loads(scenario_events or "[]")
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="Report configuration is invalid.")
+    if not isinstance(sections, dict):
+        raise HTTPException(status_code=400, detail="Report sections must be an object.")
+    selected = {key: bool(sections.get(key)) for key in ("overview", "anomalies", "forecast", "scenario")}
+    if not any(selected.values()):
+        raise HTTPException(status_code=400, detail="Run at least one analysis before generating a report.")
+
+    data = prepare(read_csv(await file.read()), date_col, amount_col)
+    results = {}
+    if selected["overview"]:
+        income_total = float(data.loc[data["_amount"] > 0, "_amount"].sum())
+        expenses_total = float(abs(data.loc[data["_amount"] < 0, "_amount"].sum()))
+        daily = data.set_index("_date")["_amount"].resample("D").sum()
+        results["overview"] = {
+            "income": income_total, "expenses": expenses_total, "net": income_total - expenses_total,
+            "transactions": int(len(data)), "start": data["_date"].min(), "end": data["_date"].max(),
+            "daily": daily,
+        }
+    if selected["anomalies"]:
+        if not 0.005 <= contamination <= 0.10:
+            raise HTTPException(status_code=400, detail="Contamination must be between 0.005 and 0.10.")
+        model = IsolationForest(n_estimators=200, contamination=contamination, random_state=42, n_jobs=-1)
+        features = transaction_features(data)
+        labels = model.fit_predict(features)
+        scores = model.decision_function(features)
+        flagged = data.loc[labels == -1].copy()
+        flagged["score"] = scores[labels == -1]
+        results["anomalies"] = {"count": int((labels == -1).sum()), "total": len(data), "rows": flagged.sort_values("score").head(12)}
+    if selected["forecast"]:
+        if metric not in {"Net cash flow", "Income", "Expenses"} or not 7 <= horizon <= 30:
+            raise HTTPException(status_code=400, detail="Forecast settings are invalid.")
+        calendar = pd.date_range(data["_date"].min().floor("D"), data["_date"].max().floor("D"), freq="D")
+        if metric == "Net cash flow":
+            values = data.groupby(data["_date"].dt.floor("D"))["_amount"].sum()
+        elif metric == "Income":
+            subset = data[data["_amount"] > 0]
+            values = subset.groupby(subset["_date"].dt.floor("D"))["_amount"].sum()
+        else:
+            subset = data[data["_amount"] < 0]
+            values = -subset.groupby(subset["_date"].dt.floor("D"))["_amount"].sum()
+        series = values.reindex(calendar, fill_value=0.0).rename("amount").rename_axis("_date").reset_index()
+        try:
+            results["forecast"] = {"metric": metric, **forecast_daily_trend(series, horizon)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    if selected["scenario"]:
+        if not isinstance(events, list) or not events or not 7 <= horizon <= 30:
+            raise HTTPException(status_code=400, detail="A completed scenario with valid events is required.")
+        # Reuse the scenario endpoint's exact event calculation so the PDF reflects the user's saved simulation.
+        positive = data[data["_amount"] > 0]
+        negative = data[data["_amount"] < 0]
+        calendar = pd.date_range(data["_date"].min().floor("D"), data["_date"].max().floor("D"), freq="D")
+        income = positive.groupby(positive["_date"].dt.floor("D"))["_amount"].sum().reindex(calendar, fill_value=0.0)
+        expenses = -negative.groupby(negative["_date"].dt.floor("D"))["_amount"].sum().reindex(calendar, fill_value=0.0)
+        try:
+            inc_result = forecast_daily_trend(income.rename("amount").rename_axis("_date").reset_index(), horizon)
+            exp_result = forecast_daily_trend(expenses.rename("amount").rename_axis("_date").reset_index(), horizon)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        inc = np.maximum(inc_result["future"]["predicted_amount"].to_numpy(dtype=float), 0.0)
+        exp = np.maximum(exp_result["future"]["predicted_amount"].to_numpy(dtype=float), 0.0)
+        dates = pd.DatetimeIndex(pd.to_datetime(inc_result["future"]["date"])).normalize()
+        inc_s, exp_s = inc.copy(), exp.copy()
+        for event in events:
+            try:
+                start_day = pd.Timestamp(event["start_date"])
+                end_day = pd.Timestamp(event.get("end_date") or event["start_date"])
+                value = float(event["value"])
+            except (KeyError, TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="Scenario event data is invalid.")
+            mask = (dates >= start_day) & (dates <= end_day)
+            if not mask.any():
+                raise HTTPException(status_code=400, detail="A scenario event is outside the forecast period.")
+            if event.get("factor") == "income_pct": inc_s[mask] *= 1 + value / 100
+            elif event.get("factor") == "expense_pct": exp_s[mask] *= 1 + value / 100
+            elif event.get("factor") == "one_time_income": inc_s[mask] += value
+            elif event.get("factor") == "one_time_expense": exp_s[mask] += value
+            else: raise HTTPException(status_code=400, detail="Scenario event factor is invalid.")
+        results["scenario"] = {
+            "dates": dates, "baseline": inc-exp, "scenario": inc_s-exp_s,
+            "base_income": float(inc.sum()), "base_expenses": float(exp.sum()),
+            "income": float(inc_s.sum()), "expenses": float(exp_s.sum()),
+            "base_net": float((inc-exp).sum()), "net": float((inc_s-exp_s).sum()),
+            "events": events,
+        }
+
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4, rightMargin=17*mm, leftMargin=17*mm, topMargin=17*mm, bottomMargin=17*mm, title="LabLens Financial Review")
+    styles = getSampleStyleSheet()
+    styles.add(ParagraphStyle(name="LabTitle", parent=styles["Title"], fontName="Helvetica-Bold", fontSize=23, leading=27, textColor=colors.HexColor("#17243a"), alignment=TA_LEFT, spaceAfter=5))
+    styles.add(ParagraphStyle(name="Subtle", parent=styles["Normal"], fontSize=8.5, leading=12, textColor=colors.HexColor("#718096")))
+    styles.add(ParagraphStyle(name="Section", parent=styles["Heading2"], fontSize=13, leading=16, textColor=colors.HexColor("#203454"), spaceBefore=12, spaceAfter=7))
+    styles.add(ParagraphStyle(name="BodySmall", parent=styles["BodyText"], fontSize=8.5, leading=12, textColor=colors.HexColor("#46556b")))
+    story = [
+        Paragraph("LabLens", styles["LabTitle"]),
+        Paragraph("FINANCIAL REVIEW REPORT", styles["Subtle"]),
+        Spacer(1, 5*mm),
+        Paragraph(f"Dataset: {file.filename or 'Uploaded transactions'}", styles["BodySmall"]),
+        Paragraph(f"Generated: {datetime.now(timezone.utc).strftime('%d %b %Y, %H:%M UTC')}", styles["BodySmall"]),
+        Spacer(1, 5*mm),
+    ]
+    def chart_image(fig):
+        img_buffer = BytesIO()
+        fig.savefig(img_buffer, format="png", dpi=160, bbox_inches="tight", facecolor="white")
+        plt.close(fig)
+        img_buffer.seek(0)
+        return Image(img_buffer, width=170*mm, height=69*mm)
+    def money_fmt(value):
+        return "Rp " + f"{value:,.0f}"
+    if "overview" in results:
+        item = results["overview"]
+        story.append(Paragraph("Financial overview", styles["Section"]))
+        table = Table([
+            ["Valid transactions", f"{item['transactions']:,}", "Total income", money_fmt(item["income"])],
+            ["Total expenses", money_fmt(item["expenses"]), "Net cash flow", money_fmt(item["net"])],
+            ["Period", f"{item['start']:%d %b %Y} – {item['end']:%d %b %Y}", "", ""],
+        ], colWidths=[34*mm, 48*mm, 32*mm, 56*mm])
+        table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,-1),colors.HexColor("#f5f7fb")),("TEXTCOLOR",(0,0),(-1,-1),colors.HexColor("#34445d")),("FONTNAME",(0,0),(-1,-1),"Helvetica"),("FONTSIZE",(0,0),(-1,-1),8),("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("LEFTPADDING",(0,0),(-1,-1),7),("RIGHTPADDING",(0,0),(-1,-1),7),("TOPPADDING",(0,0),(-1,-1),8),("BOTTOMPADDING",(0,0),(-1,-1),8)]))
+        story.extend([table, Spacer(1, 4*mm)])
+        fig, ax = plt.subplots(figsize=(9,3.5))
+        ax.plot(item["daily"].index, item["daily"].values, linewidth=1.8, color="#315ee8")
+        ax.axhline(0, color="#9aa6b6", linewidth=.8)
+        ax.set_title("Daily net cash flow", loc="left", fontsize=11, color="#203454")
+        ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelrotation=25, labelsize=7); ax.tick_params(axis="y", labelsize=7)
+        for spine in ax.spines.values(): spine.set_visible(False)
+        story.append(chart_image(fig))
+    if "anomalies" in results:
+        item = results["anomalies"]
+        story.append(Paragraph("Anomaly investigation", styles["Section"]))
+        story.append(Paragraph(f"{item['count']} of {item['total']} transactions were flagged for human review ({item['count']/item['total']*100:.1f}%). Flags are review leads, not proof of fraud.", styles["BodySmall"]))
+        if len(item["rows"]):
+            fig, ax = plt.subplots(figsize=(9,3.3))
+            ax.scatter(item["rows"]["_date"], item["rows"]["_amount"], s=20, color="#d97757", alpha=.8)
+            ax.set_title("Highest-priority flagged transactions", loc="left", fontsize=11, color="#203454")
+            ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelrotation=25, labelsize=7); ax.tick_params(axis="y", labelsize=7)
+            for spine in ax.spines.values(): spine.set_visible(False)
+            story.append(chart_image(fig))
+            rows = [["Date", "Amount", "Review score"]]
+            for _, row in item["rows"].head(8).iterrows():
+                rows.append([row["_date"].strftime("%Y-%m-%d"), money_fmt(row["_amount"]), f"{row['score']:.3f}"])
+            table = Table(rows, colWidths=[45*mm, 55*mm, 40*mm], repeatRows=1)
+            table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0fa")),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("FONTSIZE",(0,0),(-1,-1),8),("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#f8fafd")]),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)]))
+            story.extend([table, Paragraph("Only a sample of flagged transactions is shown.", styles["Subtle"])])
+    if "forecast" in results:
+        item = results["forecast"]
+        story.append(Paragraph("Financial trend forecast", styles["Section"]))
+        future = item["future"]
+        fig, ax = plt.subplots(figsize=(9,3.5))
+        ax.plot(future["date"], future["predicted_amount"], marker="o", markersize=3, linewidth=1.8, color="#315ee8")
+        ax.set_title(f"{item['metric']} · {len(future)}-day forecast", loc="left", fontsize=11, color="#203454")
+        ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelrotation=25, labelsize=7); ax.tick_params(axis="y", labelsize=7)
+        for spine in ax.spines.values(): spine.set_visible(False)
+        story.append(chart_image(fig))
+        metrics = item["metrics"]
+        story.append(Paragraph(f"Holdout MAE: trend {money_fmt(metrics['trend_mae'])}; last-day baseline {money_fmt(metrics['naive_mae'])}; weekly baseline {money_fmt(metrics['seasonal_mae'])}.", styles["BodySmall"]))
+    if "scenario" in results:
+        item = results["scenario"]
+        story.append(Paragraph("What-if scenario", styles["Section"]))
+        story.append(Paragraph(f"Baseline net cash flow: {money_fmt(item['base_net'])} &nbsp;&nbsp; Scenario net cash flow: {money_fmt(item['net'])} &nbsp;&nbsp; Net impact: {money_fmt(item['net']-item['base_net'])}", styles["BodySmall"]))
+        fig, ax = plt.subplots(figsize=(9,3.5))
+        labels = [d.strftime("%d %b") for d in item["dates"]]
+        ax.step(labels, item["baseline"], where="post", label="Baseline", linewidth=1.7, color="#94a3b8")
+        ax.step(labels, item["scenario"], where="post", label="Scenario", linewidth=2, color="#315ee8")
+        ax.set_title("Baseline vs scenario net cash flow", loc="left", fontsize=11, color="#203454")
+        ax.legend(frameon=False, fontsize=8); ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelrotation=25, labelsize=7); ax.tick_params(axis="y", labelsize=7)
+        for spine in ax.spines.values(): spine.set_visible(False)
+        story.append(chart_image(fig))
+        event_rows = [["Event", "Factor", "Dates", "Value"]]
+        for event in item["events"]:
+            event_rows.append([str(event.get("label") or event["factor"])[:28], event["factor"].replace("_"," "), f"{event['start_date']} – {event.get('end_date') or event['start_date']}", str(event["value"])])
+        table = Table(event_rows, colWidths=[40*mm, 42*mm, 54*mm, 32*mm], repeatRows=1)
+        table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0fa")),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("FONTSIZE",(0,0),(-1,-1),7),("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)]))
+        story.extend([table, Paragraph("Scenario values are user-defined assumptions, not causal predictions.", styles["Subtle"])])
+    story.extend([Spacer(1, 5*mm), Paragraph("Prepared by LabLens · Analytical decision support · Estimates and anomaly flags require human review.", styles["Subtle"])])
+    doc.build(story)
+    buffer.seek(0)
+    from fastapi.responses import StreamingResponse
+    safe_name = (file.filename or "transactions").rsplit(".", 1)[0].replace("/", "_").replace("\\", "_")
+    return StreamingResponse(buffer, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="lablens_{safe_name}_report.pdf"'})
+
+
 @app.post("/api/forecast")
 async def forecast(
     file: UploadFile = File(...),
