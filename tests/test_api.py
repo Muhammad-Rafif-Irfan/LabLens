@@ -154,6 +154,34 @@ def test_report_generates_pdf_with_only_requested_sections():
     assert response.content.startswith(b"%PDF")
 
 
+def test_report_includes_correlation_section():
+    rows = ["date,sales,rent,payroll"]
+    start = pd.Timestamp("2026-01-01")
+    for i in range(40):
+        day = (start + pd.Timedelta(days=i)).date()
+        rows.append(f"{day},{1000 + i * 20},{300 + i * 2},{900 - i * 8}")
+    response = client.post(
+        "/api/report",
+        files={"file": ("correlation.csv", "\\n".join(rows).encode(), "text/csv")},
+        data={
+            "date_col": "date",
+            "amount_col": "sales",
+            "amount_mappings": __import__("json").dumps([
+                {"column": "sales", "kind": "income"},
+                {"column": "rent", "kind": "expense"},
+                {"column": "payroll", "kind": "expense"},
+            ]),
+            "report_sections": __import__("json").dumps({
+                "overview": False, "anomalies": False, "forecast": False,
+                "scenario": False, "correlation": True,
+            }),
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("application/pdf")
+    assert response.content.startswith(b"%PDF")
+
+
 def test_report_includes_category_aware_anomaly_and_scenario_sections():
     events = [
         {"label": "Sales reduction", "factor": "income_pct", "category": "Uncategorized", "start_date": "2026-03-02", "end_date": "2026-03-05", "value": -10},
