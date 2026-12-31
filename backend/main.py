@@ -61,6 +61,8 @@ async def inspect_csv(
         date_col = date_candidates[0]
     if not amount_col and numeric_candidates:
         amount_col = str(next((c for c in numeric_candidates if any(k in str(c).lower() for k in ("amount", "value", "total", "nominal", "transaction"))), numeric_candidates[0]))
+    date_values = pd.to_datetime(frame[date_col], errors="coerce") if date_col in frame.columns else pd.Series(dtype="datetime64[ns]")
+    valid_dates = date_values.dropna()
     return {
         "columns": [str(c) for c in frame.columns],
         "date_candidates": date_candidates,
@@ -68,6 +70,8 @@ async def inspect_csv(
         "date_col": date_col,
         "amount_col": amount_col,
         "rows": int(len(frame)),
+        "start_date": valid_dates.min().strftime("%Y-%m-%d") if len(valid_dates) else None,
+        "end_date": valid_dates.max().strftime("%Y-%m-%d") if len(valid_dates) else None,
     }
 
 
