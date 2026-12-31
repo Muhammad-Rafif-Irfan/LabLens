@@ -81,13 +81,14 @@ def test_forecast_rejects_short_history_with_clear_message():
 
 
 def test_scenario_returns_baseline_and_adjusted_cashflow():
-    response = upload(
+    events = [
+        {"label": "Sales reduction", "factor": "income_pct", "start_date": "2026-03-02", "end_date": "2026-03-08", "value": -10},
+        {"label": "Operating cost increase", "factor": "expense_pct", "start_date": "2026-03-02", "end_date": "2026-03-08", "value": 15},
+    ]
+    response = client.post(
         "/api/scenario",
-        date_col="date",
-        amount_col="amount",
-        horizon="7",
-        income_change="-10",
-        expense_change="15",
+        files={"file": ("transactions.csv", csv_payload(), "text/csv")},
+        data={"date_col": "date", "amount_col": "amount", "horizon": "7", "scenario_events": __import__("json").dumps(events)},
     )
     assert response.status_code == 200
     body = response.json()
@@ -97,17 +98,15 @@ def test_scenario_returns_baseline_and_adjusted_cashflow():
     assert body["scenario"]["net_cash_flow"] < body["baseline"]["net_cash_flow"]
 
 
-def test_scenario_rejects_change_outside_supported_range():
-    response = upload(
+def test_scenario_rejects_percentage_outside_supported_range():
+    events = [{"factor": "income_pct", "start_date": "2026-03-02", "end_date": "2026-03-08", "value": 350}]
+    response = client.post(
         "/api/scenario",
-        date_col="date",
-        amount_col="amount",
-        horizon="7",
-        income_change="150",
-        expense_change="0",
+        files={"file": ("transactions.csv", csv_payload(), "text/csv")},
+        data={"date_col": "date", "amount_col": "amount", "horizon": "7", "scenario_events": __import__("json").dumps(events)},
     )
     assert response.status_code == 400
-    assert "between -100% and 100%" in response.json()["detail"]
+    assert "between -100% and 300%" in response.json()["detail"]
 
 
 def test_scenario_applies_multiple_dated_events_only_on_selected_days():
