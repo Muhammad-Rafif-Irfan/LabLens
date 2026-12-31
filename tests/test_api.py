@@ -162,7 +162,7 @@ def test_overview_accepts_multiple_categorized_money_columns():
         rows.append(f"{day},1200,50,300,400")
     response = client.post(
         "/api/overview",
-        files={"file": ("transactions.csv", "\\n".join(rows).encode(), "text/csv")},
+        files={"file": ("transactions.csv", "\n".join(rows).encode(), "text/csv")},
         data={
             "date_col": "date",
             "amount_col": "sales",
