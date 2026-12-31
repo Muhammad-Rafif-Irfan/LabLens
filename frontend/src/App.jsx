@@ -88,7 +88,7 @@ function App() {
       const result = await postFile("/api/inspect", nextFile);
       setFile(nextFile); setFileName(nextFile.name);
       setOverview(null); setAnomalies(null); setForecast(null); setScenario(null);
-      setMapping({date_col:result.date_col, amount_col:result.amount_col, date_candidates:result.date_candidates, numeric_candidates:result.numeric_candidates, start_date:result.start_date, end_date:result.end_date});
+      setMapping({date_col:result.date_col, amount_col:result.amount_col, amount_mappings:result.amount_col ? [{column:result.amount_col,kind:"signed"}] : [], date_candidates:result.date_candidates, numeric_candidates:result.numeric_candidates, start_date:result.start_date, end_date:result.end_date});
       setPage("workspace");
     } catch(e) { setError(e.message); }
     finally { setBusy(""); }
@@ -100,19 +100,19 @@ function App() {
   async function loadOverview() {
     if (!file || !mapping) return;
     setBusy("Building financial overview"); setError("");
-    try { setOverview(await postFile("/api/overview",file,mapping)); }
+    try { setOverview(await postFile("/api/overview",file,{...mapping,amount_mappings:JSON.stringify(mapping.amount_mappings || [])})); }
     catch(e) { setError(e.message); }
     finally { setBusy(""); }
   }
   async function runAnomalies() {
     setBusy("Analyzing transaction patterns"); setError("");
-    try { setAnomalies(await postFile("/api/anomalies",file,{...mapping,contamination})); }
+    try { setAnomalies(await postFile("/api/anomalies",file,{...mapping,amount_mappings:JSON.stringify(mapping.amount_mappings || []),contamination})); }
     catch(e) { setError(e.message); }
     finally { setBusy(""); }
   }
   async function runForecast() {
     setBusy("Evaluating financial trend"); setError("");
-    try { setForecast(await postFile("/api/forecast",file,{...mapping,metric,horizon})); }
+    try { setForecast(await postFile("/api/forecast",file,{...mapping,amount_mappings:JSON.stringify(mapping.amount_mappings || []),metric,horizon})); }
     catch(e) { setError(e.message); }
     finally { setBusy(""); }
   }
@@ -161,7 +161,7 @@ function App() {
     setBusy("Simulating dated cash-flow events"); setError("");
     const events = scenarioEvents.map(({label,factor,start_date,end_date,value}) => ({label,factor,start_date,end_date:factor.startsWith("one_time")?start_date:(end_date||start_date),value:Number(value)}));
     try {
-      setScenario(await postFile("/api/scenario",file,{date_col:mapping.date_col,amount_col:mapping.amount_col,horizon:scenarioHorizon,scenario_events:JSON.stringify(events)}));
+      setScenario(await postFile("/api/scenario",file,{date_col:mapping.date_col,amount_col:mapping.amount_col,amount_mappings:JSON.stringify(mapping.amount_mappings || []),horizon:scenarioHorizon,scenario_events:JSON.stringify(events)}));
     } catch(e) { setError(e.message); }
     finally { setBusy(""); }
   }
@@ -174,6 +174,7 @@ function App() {
     form.append("file",file);
     form.append("date_col",mapping.date_col);
     form.append("amount_col",mapping.amount_col);
+    form.append("amount_mappings",JSON.stringify(mapping.amount_mappings || []));
     form.append("report_sections",JSON.stringify(sections));
     form.append("contamination",anomalies?.contamination ?? contamination);
     form.append("metric",forecast?.metric || metric);
@@ -243,8 +244,13 @@ function App() {
       {error && <div className="error"><CircleAlert size={18}/>{error}<button onClick={()=>setError("")}><X size={16}/></button></div>}
       {busy && <div className="busy"><span className="spinner"/>{busy}…</div>}
       {!file && <section className="empty-state"><div className="empty-icon"><FileSpreadsheet size={27}/></div><h2>Choose a dataset to get started</h2><p>Your financial workspace stays empty until you upload your own records or explicitly load the synthetic demo.</p><div className="empty-actions"><label className="primary">Upload your CSV <input type="file" accept=".csv,text/csv" onChange={e=>chooseFile(e.target.files?.[0])}/></label><button className="secondary" onClick={useDemo}>Load demo CSV dataset</button></div><small>Required: a date/time column and a numeric signed amount column (income positive, expenses negative).</small></section>}
-      {file && <><section className="mapping"><div><b>Dataset mapping</b><small>Choose the date and signed amount fields from your CSV.</small></div><div className="mapping-fields"><label>Date column<select value={mapping?.date_col||""} onChange={e=>setMapping({...mapping,date_col:e.target.value})}>{(mapping?.date_candidates||[]).map(c=><option key={c}>{c}</option>)}</select></label><label>Signed amount<select value={mapping?.amount_col||""} onChange={e=>setMapping({...mapping,amount_col:e.target.value})}>{(mapping?.numeric_candidates||[]).map(c=><option key={c}>{c}</option>)}</select></label><button className="primary compact" onClick={loadOverview}>Analyze dataset <ArrowRight size={15}/></button></div></section>
-      <div className="tab-title">{tab}</div>
+      {file && <><section className="mapping">
+        <div className="mapping-heading"><div><b>Dataset mapping</b><small>Select the date field and map one or more money columns into income or expense categories.</small></div><button className="primary compact" onClick={loadOverview}>Analyze dataset <ArrowRight size={15}/></button></div>
+        <div className="mapping-fields multi-mapping"><label>Date column<select value={mapping?.date_col||""} onChange={e=>setMapping({...mapping,date_col:e.target.value})}>{(mapping?.date_candidates||[]).map(c=><option key={c}>{c}</option>)}</select></label></div>
+        <div className="amount-mapping-head"><span>MONETARY COLUMN</span><span>CLASSIFICATION</span><span>INCLUDE</span></div>
+        <div className="amount-mapping-list">{(mapping?.numeric_candidates||[]).map(column=>{const selected=(mapping?.amount_mappings||[]).find(item=>item.column===column);return <div className="amount-mapping-row" key={column}><b>{column}</b><select aria-label={"Classification for "+column} value={selected?.kind||"signed"} onChange={e=>setMapping({...mapping,amount_mappings:(mapping.amount_mappings||[]).map(item=>item.column===column?{...item,kind:e.target.value}:item)})} disabled={!selected}><option value="signed">Signed amount (+ / −)</option><option value="income">Income</option><option value="expense">Expense</option></select><label className="mapping-check"><input type="checkbox" checked={!!selected} onChange={e=>setMapping({...mapping,amount_mappings:e.target.checked?[...(mapping.amount_mappings||[]),{column,kind:"signed"}]:(mapping.amount_mappings||[]).filter(item=>item.column!==column)})}/><span>{selected?"Included":"Add column"}</span></label></div>})}</div>
+        <small className="mapping-hint">Use “Signed amount” when income is positive and expenses are negative. Choose “Income” or “Expense” when your CSV stores each category in separate positive-value columns.</small>
+      </section>      <div className="tab-title">{tab}</div>
       {tab==="Overview" && <>{overview ? <><div className="metrics"><Metric icon={Wallet} label="Total income" value={"$"+money(overview.income)}/><Metric icon={ArrowUpRight} label="Total expenses" value={"$"+money(overview.expenses)}/><Metric icon={Activity} label="Net cash flow" value={"$"+money(overview.net_cash_flow)}/><Metric icon={FileSpreadsheet} label="Transactions" value={money(overview.valid_transactions)}/></div><div className="panel"><div className="panel-head"><div><h3>Daily net cash flow</h3><small>{overview.start_date.slice(0,10)} — {overview.end_date.slice(0,10)}</small></div><span className="tag">HISTORICAL</span></div><div className="chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={overview.daily_cashflow}><defs><linearGradient id="cashfill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#315ee8" stopOpacity={.22}/><stop offset="95%" stopColor="#315ee8" stopOpacity={0}/></linearGradient></defs><CartesianGrid stroke="#edf0f5" vertical={false}/><XAxis dataKey="date" tick={{fontSize:11,fill:"#8a93a3"}} tickLine={false} axisLine={false} minTickGap={30}/><YAxis tick={{fontSize:11,fill:"#8a93a3"}} tickLine={false} axisLine={false} tickFormatter={value=>"$"+money(value)}/><Tooltip formatter={value=>"$"+money(value)}/><Area dataKey="amount" stroke="#315ee8" fill="url(#cashfill)" strokeWidth={2} /></AreaChart></ResponsiveContainer></div></div></> : <EmptyPrompt title="Your financial overview is ready when you are" text="Analyze the selected dataset to calculate income, expenses, cash flow, and transaction activity." action="Analyze dataset" onClick={loadOverview}/>}</>}
       {tab==="Anomaly investigation" && <div className="panel"><div className="panel-head"><div><h3>Transactions worth reviewing</h3><small>Review transactions that differ from typical activity.</small></div></div><div className="control-row"><label>Expected share of unusual transactions<select value={contamination} onChange={e=>setContamination(e.target.value)}><option value=".01">1%</option><option value=".02">2%</option><option value=".03">3%</option><option value=".05">5%</option><option value=".1">10%</option></select></label><button className="primary compact" onClick={runAnomalies}>Analyze transactions</button></div>{anomalies && <><div className="metrics compact-metrics"><Metric label="Flagged for review" value={anomalies.flagged_count}/><Metric label="Share of transactions" value={(100*anomalies.flagged_count/anomalies.total_count).toFixed(1)+"%"}/></div><input className="search" placeholder="Search review queue…" value={query} onChange={e=>setQuery(e.target.value)}/><div className="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Status</th><th>Score</th></tr></thead><tbody>{filtered.map((r,i)=><tr key={i}><td>{r.date}</td><td>${money(r.amount)}</td><td><span className="review-pill">Review</span></td><td>{Number(r.anomaly_score).toFixed(3)}</td></tr>)}</tbody></table></div></>}</div>}
       {tab==="Financial trends" && <div className="panel"><div className="panel-head"><div><h3>Financial trend prediction</h3><small>Ridge regression with time and weekday effects, checked against simple baselines.</small></div></div><div className="control-row"><label>Trend<select value={metric} onChange={e=>setMetric(e.target.value)}>{["Net cash flow","Income","Expenses"].map(v=><option key={v}>{v}</option>)}</select></label><label>Forecast horizon<select value={horizon} onChange={e=>setHorizon(e.target.value)}>{[7,14,21,30].map(v=><option key={v} value={v}>{v} days</option>)}</select></label><button className="primary compact" onClick={runForecast}>Generate forecast</button></div>{forecast && <><div className="metrics compact-metrics"><Metric label="Trend model MAE" value={"$"+money(forecast.metrics.trend_mae)}/><Metric label="Last-day baseline MAE" value={"$"+money(forecast.metrics.naive_mae)}/><Metric label="Weekly baseline MAE" value={"$"+money(forecast.metrics.seasonal_mae)}/></div><div className={forecast.metrics.trend_mae<Math.min(forecast.metrics.naive_mae,forecast.metrics.seasonal_mae)?"notice success":"notice"}>{forecast.metrics.trend_mae<Math.min(forecast.metrics.naive_mae,forecast.metrics.seasonal_mae)?"Trend model outperformed the best baseline on the holdout period.":"Trend model did not outperform the best simple baseline. Treat the estimate as low-confidence."}</div><div className="table-wrap"><table><thead><tr><th>Date</th><th>Predicted amount</th></tr></thead><tbody>{forecast.future.map(r=><tr key={r.date}><td>{r.date}</td><td>${money(r.predicted_amount)}</td></tr>)}</tbody></table></div></>}</div>}
