@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Activity, ArrowRight, ArrowUpRight, BarChart3, Bell, CheckCircle2, ChevronDown, CircleAlert, FileSpreadsheet, FileUp, LayoutDashboard, Search, ShieldCheck, SlidersHorizontal, Sparkles, TrendingUp, Wallet, X } from "lucide-react";
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, Bar, BarChart } from "recharts";
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, Bar, BarChart, Line, LineChart } from "recharts";
 
 const API = import.meta.env.VITE_API_URL || "http://localhost:8000";
 const money = (n) => new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(n ?? 0);
@@ -70,6 +70,8 @@ function App() {
   const [incomeChange,setIncomeChange] = useState(-10);
   const [expenseChange,setExpenseChange] = useState(10);
   const [scenarioHorizon,setScenarioHorizon] = useState("14");
+  const [scenarioEvents,setScenarioEvents] = useState([]);
+  const [nextEventId,setNextEventId] = useState(1);
   const [tab,setTab] = useState("Overview");
   const [busy,setBusy] = useState("");
   const [error,setError] = useState("");
@@ -86,7 +88,7 @@ function App() {
       const result = await postFile("/api/inspect", nextFile);
       setFile(nextFile); setFileName(nextFile.name);
       setOverview(null); setAnomalies(null); setForecast(null); setScenario(null);
-      setMapping({date_col:result.date_col, amount_col:result.amount_col, date_candidates:result.date_candidates, numeric_candidates:result.numeric_candidates});
+      setMapping({date_col:result.date_col, amount_col:result.amount_col, date_candidates:result.date_candidates, numeric_candidates:result.numeric_candidates, start_date:result.start_date, end_date:result.end_date});
       setPage("workspace");
     } catch(e) { setError(e.message); }
     finally { setBusy(""); }
@@ -114,11 +116,33 @@ function App() {
     catch(e) { setError(e.message); }
     finally { setBusy(""); }
   }
+  function defaultScenarioDate() {
+    if (!mapping?.end_date) return "";
+    const d = new Date(mapping.end_date + "T00:00:00Z");
+    d.setUTCDate(d.getUTCDate() + 1);
+    return d.toISOString().slice(0,10);
+  }
+  function addScenarioEvent() {
+    const start = defaultScenarioDate();
+    setScenarioEvents(events => [...events, {id:nextEventId, label:"", factor:"income_pct", start_date:start, end_date:start, value:"10"}]);
+    setNextEventId(id => id + 1);
+  }
+  function updateScenarioEvent(id, patch) {
+    setScenarioEvents(events => events.map(event => event.id === id ? {...event,...patch} : event));
+  }
+  function removeScenarioEvent(id) {
+    setScenarioEvents(events => events.filter(event => event.id !== id));
+  }
   async function runScenario() {
     if (!file || !mapping) return;
-    setBusy("Simulating cash-flow scenario"); setError("");
+    if (!scenarioEvents.length) { setError("Add at least one scenario event before running the simulation."); return; }
+    if (scenarioEvents.some(event => !event.start_date || !event.value || (event.factor.includes("pct") && (!Number.isFinite(Number(event.value)) || Number(event.value)<-100 || Number(event.value)>300)) || (event.factor.startsWith("one_time") && Number(event.value)<0))) {
+      setError("Check each scenario event: dates and values are required; percentages must be between -100% and 300%, and one-time amounts cannot be negative."); return;
+    }
+    setBusy("Simulating dated cash-flow events"); setError("");
+    const events = scenarioEvents.map(({label,factor,start_date,end_date,value}) => ({label,factor,start_date,end_date:factor.startsWith("one_time")?start_date:(end_date||start_date),value:Number(value)}));
     try {
-      setScenario(await postFile("/api/scenario",file,{...mapping,horizon:scenarioHorizon,income_change:incomeChange,expense_change:expenseChange}));
+      setScenario(await postFile("/api/scenario",file,{date_col:mapping.date_col,amount_col:mapping.amount_col,horizon:scenarioHorizon,scenario_events:JSON.stringify(events)}));
     } catch(e) { setError(e.message); }
     finally { setBusy(""); }
   }
@@ -152,19 +176,28 @@ function App() {
       {tab==="Anomaly investigation" && <div className="panel"><div className="panel-head"><div><h3>Transactions worth reviewing</h3><small>Isolation Forest surfaces unusual patterns; it does not determine fraud.</small></div></div><div className="control-row"><label>Expected share of unusual transactions<select value={contamination} onChange={e=>setContamination(e.target.value)}><option value=".01">1%</option><option value=".02">2%</option><option value=".03">3%</option><option value=".05">5%</option><option value=".1">10%</option></select></label><button className="primary compact" onClick={runAnomalies}>Analyze transactions</button></div>{anomalies && <><div className="metrics compact-metrics"><Metric label="Flagged for review" value={anomalies.flagged_count}/><Metric label="Share of transactions" value={(100*anomalies.flagged_count/anomalies.total_count).toFixed(1)+"%"}/></div><input className="search" placeholder="Search review queue…" value={query} onChange={e=>setQuery(e.target.value)}/><div className="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Status</th><th>Score</th></tr></thead><tbody>{filtered.map((r,i)=><tr key={i}><td>{r.date}</td><td>Rp {money(r.amount)}</td><td><span className="review-pill">Review</span></td><td>{Number(r.anomaly_score).toFixed(3)}</td></tr>)}</tbody></table></div></>}</div>}
       {tab==="Financial trends" && <div className="panel"><div className="panel-head"><div><h3>Financial trend prediction</h3><small>Ridge regression with time and weekday effects, checked against simple baselines.</small></div></div><div className="control-row"><label>Trend<select value={metric} onChange={e=>setMetric(e.target.value)}>{["Net cash flow","Income","Expenses"].map(v=><option key={v}>{v}</option>)}</select></label><label>Forecast horizon<select value={horizon} onChange={e=>setHorizon(e.target.value)}>{[7,14,21,30].map(v=><option key={v} value={v}>{v} days</option>)}</select></label><button className="primary compact" onClick={runForecast}>Generate forecast</button></div>{forecast && <><div className="metrics compact-metrics"><Metric label="Trend model MAE" value={"Rp "+money(forecast.metrics.trend_mae)}/><Metric label="Last-day baseline MAE" value={"Rp "+money(forecast.metrics.naive_mae)}/><Metric label="Weekly baseline MAE" value={"Rp "+money(forecast.metrics.seasonal_mae)}/></div><div className={forecast.metrics.trend_mae<Math.min(forecast.metrics.naive_mae,forecast.metrics.seasonal_mae)?"notice success":"notice"}>{forecast.metrics.trend_mae<Math.min(forecast.metrics.naive_mae,forecast.metrics.seasonal_mae)?"Trend model outperformed the best baseline on the holdout period.":"Trend model did not outperform the best simple baseline. Treat the estimate as low-confidence."}</div><div className="table-wrap"><table><thead><tr><th>Date</th><th>Predicted amount</th></tr></thead><tbody>{forecast.future.map(r=><tr key={r.date}><td>{r.date}</td><td>Rp {money(r.predicted_amount)}</td></tr>)}</tbody></table></div></>}</div>}
       {tab==="What-If Simulator" && <div className="panel">
-        <div className="panel-head"><div><h3>Cash flow what-if simulator</h3><small>Explore how changes in income and expenses could affect the forecast period.</small></div><span className="tag">SCENARIO</span></div>
-        <div className="scenario-intro">Adjust the assumptions below. LabLens uses its daily income and expense trend forecasts as the baseline, then applies your scenario changes.</div>
-        <div className="scenario-controls">
-          <label className="scenario-control"><span><b>Income change</b><strong className={incomeChange<0?"negative":"positive"}>{incomeChange>0?"+":""}{incomeChange}%</strong></span><input type="range" min="-100" max="100" step="5" value={incomeChange} onChange={e=>setIncomeChange(Number(e.target.value))}/><small>Decrease or increase expected income</small></label>
-          <label className="scenario-control"><span><b>Expense change</b><strong className={expenseChange>0?"negative":"positive"}>{expenseChange>0?"+":""}{expenseChange}%</strong></span><input type="range" min="-100" max="100" step="5" value={expenseChange} onChange={e=>setExpenseChange(Number(e.target.value))}/><small>Decrease or increase expected expenses</small></label>
-          <label className="scenario-horizon">Forecast period<select value={scenarioHorizon} onChange={e=>setScenarioHorizon(e.target.value)}>{[7,14,21,30].map(v=><option key={v} value={v}>{v} days</option>)}</select></label>
-          <button className="primary compact" onClick={runScenario} disabled={!!busy}>Run simulation <ArrowRight size={15}/></button>
-        </div>
-        {scenario && <><div className="scenario-result-head"><div><h3>Projected comparison</h3><small>Totals over the next {scenario.horizon} days</small></div><span className="tag">ESTIMATED</span></div>
-          <div className="metrics compact-metrics"><Metric label="Baseline net cash flow" value={"Rp "+money(scenario.baseline.net_cash_flow)}/><Metric label="Scenario net cash flow" value={"Rp "+money(scenario.scenario.net_cash_flow)}/><Metric label="Difference" value={(scenario.scenario.net_cash_flow-scenario.baseline.net_cash_flow>=0?"+":"−")+"Rp "+money(Math.abs(scenario.scenario.net_cash_flow-scenario.baseline.net_cash_flow))}/></div>
-          <div className="notice">This is a sensitivity scenario, not a new prediction. It assumes the selected percentage changes apply uniformly to the baseline forecast.</div>
+        <div className="panel-head"><div><h3>Event-based cash flow simulator</h3><small>Build multiple dated business events and inspect their combined impact.</small></div><span className="tag">SCENARIO LAB</span></div>
+        <div className="scenario-intro">Add one or more events to specific dates or date ranges. Percentage changes adjust the forecast for the selected period; one-time events add a single cash movement.</div>
+        <div className="scenario-toolbar"><label className="scenario-horizon">Forecast period<select value={scenarioHorizon} onChange={e=>{setScenarioHorizon(e.target.value);setScenario(null);}}>{[7,14,21,30].map(v=><option key={v} value={v}>{v} days</option>)}</select></label><button className="secondary compact" onClick={addScenarioEvent}><Sparkles size={14}/> Add event</button></div>
+        {!scenarioEvents.length && <div className="scenario-empty"><SlidersHorizontal size={22}/><b>No scenario events yet</b><span>Add a dated event such as a sales campaign, supplier price increase, or one-time purchase.</span><button className="primary compact" onClick={addScenarioEvent}>Create first event</button></div>}
+        <div className="scenario-event-list">{scenarioEvents.map((event,index)=><div className="scenario-event" key={event.id}>
+          <div className="scenario-event-top"><b>Event {index+1}</b><button className="remove-event" onClick={()=>removeScenarioEvent(event.id)}><X size={14}/> Remove</button></div>
+          <div className="scenario-event-grid">
+            <label>Event name<input value={event.label} placeholder="e.g. Weekend promotion" onChange={e=>updateScenarioEvent(event.id,{label:e.target.value})}/></label>
+            <label>Financial factor<select value={event.factor} onChange={e=>updateScenarioEvent(event.id,{factor:e.target.value,end_date:event.start_date})}><option value="income_pct">Sales / income change (%)</option><option value="expense_pct">Operating expense change (%)</option><option value="one_time_income">One-time additional income (Rp)</option><option value="one_time_expense">One-time additional expense (Rp)</option></select></label>
+            <label>Start date<input type="date" min={mapping?.end_date ? (()=>{const d=new Date(mapping.end_date+"T00:00:00Z");d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10)})() : undefined} value={event.start_date} onChange={e=>updateScenarioEvent(event.id,{start_date:e.target.value,end_date:event.factor.startsWith("one_time")?e.target.value:(event.end_date<e.target.value?e.target.value:event.end_date)})}/></label>
+            {!event.factor.startsWith("one_time") && <label>End date<input type="date" min={event.start_date||undefined} value={event.end_date} onChange={e=>updateScenarioEvent(event.id,{end_date:e.target.value})}/></label>}
+            <label>{event.factor.includes("pct")?"Adjustment (%)":"Amount (Rp)"}<input type="number" min={event.factor.includes("pct")?-100:0} max={event.factor.includes("pct")?300:1000000000000} step={event.factor.includes("pct")?5:1000} value={event.value} onChange={e=>updateScenarioEvent(event.id,{value:e.target.value})}/></label>
+          </div>
+          <small className="event-help">{event.factor==="income_pct"?"Changes forecast income on every selected day.":event.factor==="expense_pct"?"Changes forecast expenses on every selected day.":event.factor==="one_time_income"?"Adds a one-time cash inflow on the start date.":"Adds a one-time cash outflow on the start date."}</small>
+        </div>)}</div>
+        {scenarioEvents.length>0 && <button className="primary compact run-scenario" onClick={runScenario} disabled={!!busy}>Run combined simulation <ArrowRight size={15}/></button>}
+        {scenario && <><div className="scenario-result-head"><div><h3>Projected impact</h3><small>{scenario.events.length} event(s) · next {scenario.horizon} days</small></div><span className="tag">ESTIMATED</span></div>
+          <div className="metrics compact-metrics"><Metric label="Baseline net cash flow" value={"Rp "+money(scenario.baseline.net_cash_flow)}/><Metric label="Scenario net cash flow" value={"Rp "+money(scenario.scenario.net_cash_flow)}/><Metric label="Net impact" value={(scenario.scenario.net_cash_flow-scenario.baseline.net_cash_flow>=0?"+":"−")+"Rp "+money(Math.abs(scenario.scenario.net_cash_flow-scenario.baseline.net_cash_flow))}/></div>
           <div className="scenario-breakdown"><div><small>Scenario income</small><b>Rp {money(scenario.scenario.income)}</b></div><div><small>Scenario expenses</small><b>Rp {money(scenario.scenario.expenses)}</b></div></div>
-          <div className="chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={scenario.daily}><CartesianGrid stroke="#edf0f5" vertical={false}/><XAxis dataKey="date" tick={{fontSize:10,fill:"#8a93a3"}} tickLine={false} axisLine={false} minTickGap={25}/><YAxis tick={{fontSize:10,fill:"#8a93a3"}} tickLine={false} axisLine={false}/><Tooltip formatter={(value)=>"Rp "+money(value)}/><Area type="monotone" dataKey="baseline_net" name="Baseline net cash flow" stroke="#8a96aa" fill="#dfe5ee" fillOpacity={.35}/><Area type="monotone" dataKey="scenario_net" name="Scenario net cash flow" stroke="#315ee8" fill="#dce5ff" fillOpacity={.5}/></AreaChart></ResponsiveContainer></div>
+          <div className="notice">Scenario events are user-defined assumptions applied to the baseline forecast. They are not causal predictions or confirmed future transactions.</div>
+          <div className="chart"><ResponsiveContainer width="100%" height="100%"><LineChart data={scenario.daily}><CartesianGrid stroke="#edf0f5" vertical={false}/><XAxis dataKey="date" tick={{fontSize:10,fill:"#8a93a3"}} tickLine={false} axisLine={false} minTickGap={25}/><YAxis tick={{fontSize:10,fill:"#8a93a3"}} tickLine={false} axisLine={false}/><Tooltip formatter={(value)=>"Rp "+money(value)}/><Line type="stepAfter" dataKey="baseline_net" name="Baseline net cash flow" stroke="#8a96aa" strokeWidth={2} dot={false}/><Line type="stepAfter" dataKey="scenario_net" name="Scenario net cash flow" stroke="#315ee8" strokeWidth={2.5} dot={{r:3}} activeDot={{r:5}}/></LineChart></ResponsiveContainer></div>
+          <div className="table-wrap"><table><thead><tr><th>Date</th><th>Baseline</th><th>Scenario</th><th>Impact</th></tr></thead><tbody>{scenario.daily.filter(day=>Math.abs(day.difference)>0.001).map(day=><tr key={day.date}><td>{day.date}</td><td>Rp {money(day.baseline_net)}</td><td>Rp {money(day.scenario_net)}</td><td>{day.difference>=0?"+":"−"}Rp {money(Math.abs(day.difference))}</td></tr>)}</tbody></table></div>
         </>}
       </div>}
       {tab==="Reports" && <div className="panel"><div className="panel-head"><div><h3>Financial review summary</h3><small>Export a concise review of the selected dataset.</small></div></div>{overview ? <><p className="report-copy">Dataset: <b>{fileName}</b><br/>Valid transactions: {overview.valid_transactions}<br/>Total income: Rp {money(overview.income)}<br/>Total expenses: Rp {money(overview.expenses)}<br/>Net cash flow: Rp {money(overview.net_cash_flow)}<br/>Flagged for review: {anomalies?.flagged_count ?? "Not analyzed"}</p><button className="primary compact" onClick={downloadReport}>Download review report</button></> : <EmptyPrompt title="No report yet" text="Analyze the dataset first to prepare the financial review summary." action="Analyze dataset" onClick={loadOverview}/>}</div>}</>}
