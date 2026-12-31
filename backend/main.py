@@ -444,6 +444,8 @@ async def generate_report(
         series = values.reindex(calendar, fill_value=0.0).rename("amount").rename_axis("_date").reset_index()
         try:
             forecast_result = forecast_daily_trend(series, horizon)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
         column_forecasts = []
         for mapping_item in (json.loads(amount_mappings) if amount_mappings else []):
             column_name = str(mapping_item["column"])
@@ -459,8 +461,6 @@ async def generate_report(
             except ValueError:
                 continue
         results["forecast"] = {"metric": metric, **forecast_result, "column_forecasts": column_forecasts}
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
     if selected["scenario"]:
         if not isinstance(events, list) or not events or not 7 <= scenario_horizon <= 30:
             raise HTTPException(status_code=400, detail="A completed scenario with valid events is required.")
