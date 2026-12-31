@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Activity, ArrowRight, ArrowUpRight, BarChart3, Bell, CheckCircle2, ChevronDown, CircleAlert, FileSpreadsheet, FileUp, LayoutDashboard, Search, ShieldCheck, Sparkles, TrendingUp, Wallet, X } from "lucide-react";
+import { Activity, ArrowRight, ArrowUpRight, BarChart3, Bell, CheckCircle2, ChevronDown, CircleAlert, FileSpreadsheet, FileUp, LayoutDashboard, Search, ShieldCheck, SlidersHorizontal, Sparkles, TrendingUp, Wallet, X } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, Bar, BarChart } from "recharts";
 
 const API = import.meta.env.VITE_API_URL || "http://localhost:8000";
@@ -66,6 +66,10 @@ function App() {
   const [overview,setOverview] = useState(null);
   const [anomalies,setAnomalies] = useState(null);
   const [forecast,setForecast] = useState(null);
+  const [scenario,setScenario] = useState(null);
+  const [incomeChange,setIncomeChange] = useState(-10);
+  const [expenseChange,setExpenseChange] = useState(10);
+  const [scenarioHorizon,setScenarioHorizon] = useState("14");
   const [tab,setTab] = useState("Overview");
   const [busy,setBusy] = useState("");
   const [error,setError] = useState("");
@@ -81,7 +85,7 @@ function App() {
     try {
       const result = await postFile("/api/inspect", nextFile);
       setFile(nextFile); setFileName(nextFile.name);
-      setOverview(null); setAnomalies(null); setForecast(null);
+      setOverview(null); setAnomalies(null); setForecast(null); setScenario(null);
       setMapping({date_col:result.date_col, amount_col:result.amount_col, date_candidates:result.date_candidates, numeric_candidates:result.numeric_candidates});
       setPage("workspace");
     } catch(e) { setError(e.message); }
@@ -110,6 +114,14 @@ function App() {
     catch(e) { setError(e.message); }
     finally { setBusy(""); }
   }
+  async function runScenario() {
+    if (!file || !mapping) return;
+    setBusy("Simulating cash-flow scenario"); setError("");
+    try {
+      setScenario(await postFile("/api/scenario",file,{...mapping,horizon:scenarioHorizon,income_change:incomeChange,expense_change:expenseChange}));
+    } catch(e) { setError(e.message); }
+    finally { setBusy(""); }
+  }
   function downloadReport() {
     if (!overview) return;
     const content = `# LabLens financial review\n\n- Source: ${fileName}\n- Valid transactions: ${overview.valid_transactions}\n- Period: ${overview.start_date.slice(0,10)} to ${overview.end_date.slice(0,10)}\n- Income: ${money(overview.income)}\n- Expenses: ${money(overview.expenses)}\n- Net cash flow: ${money(overview.net_cash_flow)}\n- Flagged for review: ${anomalies?.flagged_count ?? "Not analyzed"}\n\nAnomaly flags are review leads, not proof of fraud. Forecasts are estimates.\n`;
@@ -129,7 +141,7 @@ function App() {
     <footer>LabLens · An analytical decision-support tool. An anomaly is not proof of fraud.</footer>
   </main>;
 
-  return <div className="app-shell"><aside className="sidebar"><a className="brand" onClick={()=>setPage("landing")}><span className="brand-mark">◈</span> LabLens</a><div className="side-label">WORKSPACE</div>{["Overview","Anomaly investigation","Financial trends","Reports"].map((name,i)=><button key={name} className={tab===name?"side-link active":"side-link"} onClick={()=>setTab(name)}>{[LayoutDashboard,CircleAlert,TrendingUp,FileSpreadsheet].map((Icon,j)=>j===i?<Icon size={17} key={j}/>:null)}{name}</button>)}<div className="side-bottom"><div className="side-label">DATA SOURCE</div><div className="source-card"><FileSpreadsheet size={18}/><div><b>{fileName || "No dataset selected"}</b><small>{file ? "Ready for analysis" : "Upload or choose demo data"}</small></div></div><button className="side-link" onClick={()=>setPage("landing")}>← Back to landing</button></div></aside>
+  return <div className="app-shell"><aside className="sidebar"><a className="brand" onClick={()=>setPage("landing")}><span className="brand-mark">◈</span> LabLens</a><div className="side-label">WORKSPACE</div>{["Overview","Anomaly investigation","Financial trends","What-If Simulator","Reports"].map((name,i)=><button key={name} className={tab===name?"side-link active":"side-link"} onClick={()=>setTab(name)}>{[LayoutDashboard,CircleAlert,TrendingUp,SlidersHorizontal,FileSpreadsheet].map((Icon,j)=>j===i?<Icon size={17} key={j}/>:null)}{name}</button>)}<div className="side-bottom"><div className="side-label">DATA SOURCE</div><div className="source-card"><FileSpreadsheet size={18}/><div><b>{fileName || "No dataset selected"}</b><small>{file ? "Ready for analysis" : "Upload or choose demo data"}</small></div></div><button className="side-link" onClick={()=>setPage("landing")}>← Back to landing</button></div></aside>
     <main className="workspace"><header className="workspace-head"><div><div className="eyebrow">FINANCIAL WORKSPACE</div><h1>Transaction intelligence</h1><p>A clearer view of activity, irregularities, and cash-flow trends.</p></div><div className="head-actions"><span className="status"><i/> Workspace</span><label className="upload-btn"><FileUp size={16}/> Upload CSV<input type="file" accept=".csv,text/csv" onChange={e=>chooseFile(e.target.files?.[0])}/></label></div></header>
       {error && <div className="error"><CircleAlert size={18}/>{error}<button onClick={()=>setError("")}><X size={16}/></button></div>}
       {busy && <div className="busy"><span className="spinner"/>{busy}…</div>}
@@ -139,6 +151,22 @@ function App() {
       {tab==="Overview" && <>{overview ? <><div className="metrics"><Metric icon={Wallet} label="Total income" value={"Rp "+money(overview.income)}/><Metric icon={ArrowUpRight} label="Total expenses" value={"Rp "+money(overview.expenses)}/><Metric icon={Activity} label="Net cash flow" value={"Rp "+money(overview.net_cash_flow)}/><Metric icon={FileSpreadsheet} label="Transactions" value={money(overview.valid_transactions)}/></div><div className="panel"><div className="panel-head"><div><h3>Daily net cash flow</h3><small>{overview.start_date.slice(0,10)} — {overview.end_date.slice(0,10)}</small></div><span className="tag">HISTORICAL</span></div><div className="chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={overview.daily_cashflow}><defs><linearGradient id="cashfill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#315ee8" stopOpacity={.22}/><stop offset="95%" stopColor="#315ee8" stopOpacity={0}/></linearGradient></defs><CartesianGrid stroke="#edf0f5" vertical={false}/><XAxis dataKey="date" tick={{fontSize:11,fill:"#8a93a3"}} tickLine={false} axisLine={false} minTickGap={30}/><YAxis tick={{fontSize:11,fill:"#8a93a3"}} tickLine={false} axisLine={false}/><Tooltip/><Area dataKey="amount" stroke="#315ee8" fill="url(#cashfill)" strokeWidth={2} /></AreaChart></ResponsiveContainer></div></div></> : <EmptyPrompt title="Your financial overview is ready when you are" text="Analyze the selected dataset to calculate income, expenses, cash flow, and transaction activity." action="Analyze dataset" onClick={loadOverview}/>}</>}
       {tab==="Anomaly investigation" && <div className="panel"><div className="panel-head"><div><h3>Transactions worth reviewing</h3><small>Isolation Forest surfaces unusual patterns; it does not determine fraud.</small></div></div><div className="control-row"><label>Expected share of unusual transactions<select value={contamination} onChange={e=>setContamination(e.target.value)}><option value=".01">1%</option><option value=".02">2%</option><option value=".03">3%</option><option value=".05">5%</option><option value=".1">10%</option></select></label><button className="primary compact" onClick={runAnomalies}>Analyze transactions</button></div>{anomalies && <><div className="metrics compact-metrics"><Metric label="Flagged for review" value={anomalies.flagged_count}/><Metric label="Share of transactions" value={(100*anomalies.flagged_count/anomalies.total_count).toFixed(1)+"%"}/></div><input className="search" placeholder="Search review queue…" value={query} onChange={e=>setQuery(e.target.value)}/><div className="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Status</th><th>Score</th></tr></thead><tbody>{filtered.map((r,i)=><tr key={i}><td>{r.date}</td><td>Rp {money(r.amount)}</td><td><span className="review-pill">Review</span></td><td>{Number(r.anomaly_score).toFixed(3)}</td></tr>)}</tbody></table></div></>}</div>}
       {tab==="Financial trends" && <div className="panel"><div className="panel-head"><div><h3>Financial trend prediction</h3><small>Ridge regression with time and weekday effects, checked against simple baselines.</small></div></div><div className="control-row"><label>Trend<select value={metric} onChange={e=>setMetric(e.target.value)}>{["Net cash flow","Income","Expenses"].map(v=><option key={v}>{v}</option>)}</select></label><label>Forecast horizon<select value={horizon} onChange={e=>setHorizon(e.target.value)}>{[7,14,21,30].map(v=><option key={v} value={v}>{v} days</option>)}</select></label><button className="primary compact" onClick={runForecast}>Generate forecast</button></div>{forecast && <><div className="metrics compact-metrics"><Metric label="Trend model MAE" value={"Rp "+money(forecast.metrics.trend_mae)}/><Metric label="Last-day baseline MAE" value={"Rp "+money(forecast.metrics.naive_mae)}/><Metric label="Weekly baseline MAE" value={"Rp "+money(forecast.metrics.seasonal_mae)}/></div><div className={forecast.metrics.trend_mae<Math.min(forecast.metrics.naive_mae,forecast.metrics.seasonal_mae)?"notice success":"notice"}>{forecast.metrics.trend_mae<Math.min(forecast.metrics.naive_mae,forecast.metrics.seasonal_mae)?"Trend model outperformed the best baseline on the holdout period.":"Trend model did not outperform the best simple baseline. Treat the estimate as low-confidence."}</div><div className="table-wrap"><table><thead><tr><th>Date</th><th>Predicted amount</th></tr></thead><tbody>{forecast.future.map(r=><tr key={r.date}><td>{r.date}</td><td>Rp {money(r.predicted_amount)}</td></tr>)}</tbody></table></div></>}</div>}
+      {tab==="What-If Simulator" && <div className="panel">
+        <div className="panel-head"><div><h3>Cash flow what-if simulator</h3><small>Explore how changes in income and expenses could affect the forecast period.</small></div><span className="tag">SCENARIO</span></div>
+        <div className="scenario-intro">Adjust the assumptions below. LabLens uses its daily income and expense trend forecasts as the baseline, then applies your scenario changes.</div>
+        <div className="scenario-controls">
+          <label className="scenario-control"><span><b>Income change</b><strong className={incomeChange<0?"negative":"positive"}>{incomeChange>0?"+":""}{incomeChange}%</strong></span><input type="range" min="-100" max="100" step="5" value={incomeChange} onChange={e=>setIncomeChange(Number(e.target.value))}/><small>Decrease or increase expected income</small></label>
+          <label className="scenario-control"><span><b>Expense change</b><strong className={expenseChange>0?"negative":"positive"}>{expenseChange>0?"+":""}{expenseChange}%</strong></span><input type="range" min="-100" max="100" step="5" value={expenseChange} onChange={e=>setExpenseChange(Number(e.target.value))}/><small>Decrease or increase expected expenses</small></label>
+          <label className="scenario-horizon">Forecast period<select value={scenarioHorizon} onChange={e=>setScenarioHorizon(e.target.value)}>{[7,14,21,30].map(v=><option key={v} value={v}>{v} days</option>)}</select></label>
+          <button className="primary compact" onClick={runScenario} disabled={!!busy}>Run simulation <ArrowRight size={15}/></button>
+        </div>
+        {scenario && <><div className="scenario-result-head"><div><h3>Projected comparison</h3><small>Totals over the next {scenario.horizon} days</small></div><span className="tag">ESTIMATED</span></div>
+          <div className="metrics compact-metrics"><Metric label="Baseline net cash flow" value={"Rp "+money(scenario.baseline.net_cash_flow)}/><Metric label="Scenario net cash flow" value={"Rp "+money(scenario.scenario.net_cash_flow)}/><Metric label="Difference" value={(scenario.scenario.net_cash_flow-scenario.baseline.net_cash_flow>=0?"+":"−")+"Rp "+money(Math.abs(scenario.scenario.net_cash_flow-scenario.baseline.net_cash_flow))}/></div>
+          <div className="notice">This is a sensitivity scenario, not a new prediction. It assumes the selected percentage changes apply uniformly to the baseline forecast.</div>
+          <div className="scenario-breakdown"><div><small>Scenario income</small><b>Rp {money(scenario.scenario.income)}</b></div><div><small>Scenario expenses</small><b>Rp {money(scenario.scenario.expenses)}</b></div></div>
+          <div className="chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={scenario.daily}><CartesianGrid stroke="#edf0f5" vertical={false}/><XAxis dataKey="date" tick={{fontSize:10,fill:"#8a93a3"}} tickLine={false} axisLine={false} minTickGap={25}/><YAxis tick={{fontSize:10,fill:"#8a93a3"}} tickLine={false} axisLine={false}/><Tooltip formatter={(value)=>"Rp "+money(value)}/><Area type="monotone" dataKey="baseline_net" name="Baseline net cash flow" stroke="#8a96aa" fill="#dfe5ee" fillOpacity={.35}/><Area type="monotone" dataKey="scenario_net" name="Scenario net cash flow" stroke="#315ee8" fill="#dce5ff" fillOpacity={.5}/></AreaChart></ResponsiveContainer></div>
+        </>}
+      </div>}
       {tab==="Reports" && <div className="panel"><div className="panel-head"><div><h3>Financial review summary</h3><small>Export a concise review of the selected dataset.</small></div></div>{overview ? <><p className="report-copy">Dataset: <b>{fileName}</b><br/>Valid transactions: {overview.valid_transactions}<br/>Total income: Rp {money(overview.income)}<br/>Total expenses: Rp {money(overview.expenses)}<br/>Net cash flow: Rp {money(overview.net_cash_flow)}<br/>Flagged for review: {anomalies?.flagged_count ?? "Not analyzed"}</p><button className="primary compact" onClick={downloadReport}>Download review report</button></> : <EmptyPrompt title="No report yet" text="Analyze the dataset first to prepare the financial review summary." action="Analyze dataset" onClick={loadOverview}/>}</div>}</>}
     </main></div>;
 }
