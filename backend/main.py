@@ -459,7 +459,7 @@ async def generate_report(
             category_series = category_values.rename("amount").rename_axis("_date").reset_index()
             try:
                 category_result = forecast_daily_trend(category_series, horizon)
-                column_forecasts.append({"column": column_name, "kind": mapping_item["kind"], "future": category_result["future"]})
+                column_forecasts.append({"column": column_name, "kind": mapping_item["kind"], "future": [{"date": row.date.strftime("%Y-%m-%d"), "predicted_amount": float(row.predicted_amount)} for row in category_result["future"].itertuples()]})
             except ValueError:
                 continue
         results["forecast"] = {"metric": metric, **forecast_result, "column_forecasts": column_forecasts}
