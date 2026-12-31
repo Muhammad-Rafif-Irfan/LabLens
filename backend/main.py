@@ -393,7 +393,7 @@ async def generate_report(
         raise HTTPException(status_code=400, detail="Report configuration is invalid.")
     if not isinstance(sections, dict):
         raise HTTPException(status_code=400, detail="Report sections must be an object.")
-    selected = {key: bool(sections.get(key)) for key in ("overview", "anomalies", "forecast", "scenario")}
+    selected = {key: bool(sections.get(key)) for key in ("overview", "anomalies", "forecast", "scenario", "correlation")}
     if not any(selected.values()):
         raise HTTPException(status_code=400, detail="Run at least one analysis before generating a report.")
 
@@ -534,6 +534,46 @@ async def generate_report(
         }
 
 
+    if selected["correlation"]:
+        mappings = json.loads(amount_mappings or "[]")
+        if not isinstance(mappings, list) or len(mappings) < 2 or len(mappings) > 20:
+            raise HTTPException(status_code=400, detail="Correlation report requires between 2 and 20 mapped monetary columns.")
+        selected_columns = []
+        daily = pd.DataFrame({"_date": pd.to_datetime(data["_date"]).dt.floor("D")})
+        for mapping in mappings:
+            if not isinstance(mapping, dict) or mapping.get("column") not in data["category"].unique() or mapping.get("kind") not in {"signed", "income", "expense"}:
+                raise HTTPException(status_code=400, detail="Correlation report contains an invalid monetary column mapping.")
+            column = str(mapping["column"])
+            subset = data[data["category"] == column]
+            values = subset.groupby(subset["_date"].dt.floor("D"))["_amount"].sum()
+            if mapping["kind"] == "income":
+                values = subset[subset["_amount"] > 0].groupby(subset[subset["_amount"] > 0]["_date"].dt.floor("D"))["_amount"].sum()
+            elif mapping["kind"] == "expense":
+                values = -subset[subset["_amount"] < 0].groupby(subset[subset["_amount"] < 0]["_date"].dt.floor("D"))["_amount"].sum()
+            daily[column] = daily["_date"].map(values).fillna(0.0)
+            selected_columns.append(column)
+        aggregated = daily.groupby("_date")[selected_columns].sum(min_count=1).fillna(0.0)
+        if len(aggregated) < 3:
+            raise HTTPException(status_code=400, detail="Correlation report requires at least three distinct dates.")
+        pearson = aggregated.corr(method="pearson")
+        spearman = aggregated.corr(method="spearman")
+        pairs = []
+        for index, first in enumerate(selected_columns):
+            for second in selected_columns[index + 1:]:
+                p_value = pearson.loc[first, second]
+                s_value = spearman.loc[first, second]
+                pairs.append({
+                    "first": first, "second": second,
+                    "pearson": None if pd.isna(p_value) else float(p_value),
+                    "spearman": None if pd.isna(s_value) else float(s_value),
+                })
+        pairs.sort(key=lambda pair: abs(pair["pearson"]) if pair["pearson"] is not None else -1, reverse=True)
+        results["correlation"] = {
+            "columns": selected_columns, "observations": int(len(aggregated)),
+            "start": aggregated.index.min(), "end": aggregated.index.max(),
+            "pearson": pearson, "spearman": spearman, "pairs": pairs[:5],
+        }
+
     buffer = BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=A4, rightMargin=17*mm, leftMargin=17*mm, topMargin=17*mm, bottomMargin=17*mm, title="LabLens Financial Review")
     styles = getSampleStyleSheet()
@@ -673,6 +713,59 @@ async def generate_report(
         story.append(chart_image(fig))
         metrics = item["metrics"]
         story.append(Paragraph(f"Holdout MAE: trend {money_fmt(metrics['trend_mae'])}; last-day baseline {money_fmt(metrics['naive_mae'])}; weekly baseline {money_fmt(metrics['seasonal_mae'])}.", styles["BodySmall"]))
+    if "correlation" in results:
+        item = results["correlation"]
+        story.append(Paragraph("Financial column correlation", styles["Section"]))
+        story.append(Paragraph(
+            f"Daily observations: {item['observations']:,} &nbsp;&nbsp; Period: {item['start']:%d %b %Y} – {item['end']:%d %b %Y}",
+            styles["BodySmall"],
+        ))
+        story.append(Paragraph(
+            "Pearson measures linear co-movement; Spearman compares rank patterns. Correlation describes historical association and does not establish causation.",
+            styles["BodySmall"],
+        ))
+        def correlation_table(title, matrix):
+            rows = [["Column"] + [str(column)[:16] for column in item["columns"]]]
+            for column in item["columns"]:
+                rows.append([str(column)[:22]] + [
+                    "—" if pd.isna(matrix.loc[column, other]) else f"{matrix.loc[column, other]:.2f}"
+                    for other in item["columns"]
+                ])
+            widths = [42*mm] + [128*mm / max(len(item["columns"]), 1)] * len(item["columns"])
+            table = Table(rows, colWidths=widths, repeatRows=1)
+            table.setStyle(TableStyle([
+                ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0fa")),
+                ("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),
+                ("FONTSIZE",(0,0),(-1,-1),7),
+                ("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),
+                ("ALIGN",(1,1),(-1,-1),"CENTER"),
+                ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#f8fafd")]),
+                ("TOPPADDING",(0,0),(-1,-1),5),("BOTTOMPADDING",(0,0),(-1,-1),5),
+            ]))
+            return [Paragraph(title, styles["BodySmall"]), table, Spacer(1, 3*mm)]
+        story.extend(correlation_table("Pearson correlation", item["pearson"]))
+        story.extend(correlation_table("Spearman rank correlation", item["spearman"]))
+        pair_rows = [["Category pair", "Pearson", "Spearman", "Strength"]]
+        for pair in item["pairs"]:
+            value = pair["pearson"]
+            strength = "Unavailable" if value is None else ("Strong" if abs(value) >= .7 else ("Moderate" if abs(value) >= .4 else "Weak"))
+            pair_rows.append([
+                f"{pair['first']} ↔ {pair['second']}"[:48],
+                "—" if value is None else f"{value:.2f}",
+                "—" if pair["spearman"] is None else f"{pair['spearman']:.2f}",
+                strength,
+            ])
+        pair_table = Table(pair_rows, colWidths=[82*mm, 25*mm, 25*mm, 38*mm], repeatRows=1)
+        pair_table.setStyle(TableStyle([
+            ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0fa")),
+            ("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),
+            ("FONTSIZE",(0,0),(-1,-1),7),
+            ("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),
+            ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#f8fafd")]),
+            ("TOPPADDING",(0,0),(-1,-1),5),("BOTTOMPADDING",(0,0),(-1,-1),5),
+        ]))
+        story.extend([Paragraph("Strongest relationships", styles["BodySmall"]), pair_table])
+
     if "scenario" in results:
         item = results["scenario"]
         story.append(Paragraph("What-if scenario", styles["Section"]))
