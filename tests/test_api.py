@@ -180,3 +180,41 @@ def test_overview_accepts_multiple_categorized_money_columns():
     assert body["expenses"] == 30000
     assert body["net_cash_flow"] == 18000
     assert body["valid_transactions"] == 160
+
+def test_correlation_returns_daily_pearson_and_spearman_matrix():
+    rows = ["date,sales,rent,payroll"]
+    start = pd.Timestamp("2026-01-01")
+    for i in range(40):
+        day = (start + pd.Timedelta(days=i)).date()
+        sales = 1000 + i * 20
+        rent = 300 + i * 2
+        payroll = 900 - i * 8
+        rows.append(f"{day},{sales},{rent},{payroll}")
+    response = client.post(
+        "/api/correlation",
+        files={"file": ("transactions.csv", "\n".join(rows).encode(), "text/csv")},
+        data={
+            "date_col": "date",
+            "amount_mappings": __import__("json").dumps([
+                {"column": "sales", "kind": "income"},
+                {"column": "rent", "kind": "expense"},
+                {"column": "payroll", "kind": "expense"},
+            ]),
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["observations"] == 40
+    assert len(body["pearson"]) == 3
+    assert body["pairs"][0]["pearson"] is not None
+    assert body["pearson"][0]["values"][0] == 1.0
+
+
+def test_correlation_requires_two_columns():
+    response = client.post(
+        "/api/correlation",
+        files={"file": ("transactions.csv", csv_payload(), "text/csv")},
+        data={"date_col": "date", "amount_mappings": __import__("json").dumps([{"column": "amount", "kind": "signed"}])},
+    )
+    assert response.status_code == 400
+    assert "at least two" in response.json()["detail"]
