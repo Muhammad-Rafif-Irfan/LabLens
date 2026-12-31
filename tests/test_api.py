@@ -268,3 +268,31 @@ def test_forecast_returns_independent_series_for_each_mapped_column():
     ]
     assert all(len(item["future"]) == 7 for item in body["column_forecasts"])
     assert all(item["metrics"] is not None for item in body["column_forecasts"])
+
+def test_report_forecast_serializes_category_series_for_pdf():
+    rows = ["date,sales_income,rent_expense,payroll_expense"]
+    start = pd.Timestamp("2026-01-01")
+    for i in range(60):
+        day = (start + pd.Timedelta(days=i)).date()
+        rows.append(f"{day},{1000 + i * 15},{300 + (i % 7) * 10},{500 + (i % 14) * 8}")
+    response = client.post(
+        "/api/report",
+        files={"file": ("categories.csv", "\\n".join(rows).encode(), "text/csv")},
+        data={
+            "date_col": "date",
+            "amount_col": "sales_income",
+            "amount_mappings": __import__("json").dumps([
+                {"column": "sales_income", "kind": "income"},
+                {"column": "rent_expense", "kind": "expense"},
+                {"column": "payroll_expense", "kind": "expense"},
+            ]),
+            "report_sections": __import__("json").dumps({
+                "overview": False, "anomalies": False, "forecast": True, "scenario": False
+            }),
+            "metric": "Net cash flow",
+            "horizon": "7",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("application/pdf")
+    assert response.content.startswith(b"%PDF")
