@@ -250,6 +250,7 @@ async def generate_report(
     contamination: float = Form(0.02),
     metric: str = Form("Net cash flow"),
     horizon: int = Form(14),
+    scenario_horizon: int = Form(14),
     scenario_events: str = Form("[]"),
 ):
     import json
@@ -314,7 +315,7 @@ async def generate_report(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
     if selected["scenario"]:
-        if not isinstance(events, list) or not events or not 7 <= horizon <= 30:
+        if not isinstance(events, list) or not events or not 7 <= scenario_horizon <= 30:
             raise HTTPException(status_code=400, detail="A completed scenario with valid events is required.")
         # Reuse the scenario endpoint's exact event calculation so the PDF reflects the user's saved simulation.
         positive = data[data["_amount"] > 0]
@@ -323,8 +324,8 @@ async def generate_report(
         income = positive.groupby(positive["_date"].dt.floor("D"))["_amount"].sum().reindex(calendar, fill_value=0.0)
         expenses = -negative.groupby(negative["_date"].dt.floor("D"))["_amount"].sum().reindex(calendar, fill_value=0.0)
         try:
-            inc_result = forecast_daily_trend(income.rename("amount").rename_axis("_date").reset_index(), horizon)
-            exp_result = forecast_daily_trend(expenses.rename("amount").rename_axis("_date").reset_index(), horizon)
+            inc_result = forecast_daily_trend(income.rename("amount").rename_axis("_date").reset_index(), scenario_horizon)
+            exp_result = forecast_daily_trend(expenses.rename("amount").rename_axis("_date").reset_index(), scenario_horizon)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         inc = np.maximum(inc_result["future"]["predicted_amount"].to_numpy(dtype=float), 0.0)
