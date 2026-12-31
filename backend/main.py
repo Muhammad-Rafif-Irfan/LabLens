@@ -255,6 +255,15 @@ async def scenario(
         if kind not in {"income", "expense", "signed"}:
             raise HTTPException(status_code=400, detail="Invalid monetary category mapping.")
         category_kind[col] = kind
+    # A signed amount column can contain both inflows and outflows. Split it
+    # into independent forecast series so an income event never adjusts expenses.
+    signed_categories = {name for name, kind in category_kind.items() if kind == "signed"}
+    for name in signed_categories:
+        income_name, expense_name = f"{name} (income)", f"{name} (expense)"
+        data.loc[(data["category"] == name) & (data["_amount"] > 0), "category"] = income_name
+        data.loc[(data["category"] == name) & (data["_amount"] < 0), "category"] = expense_name
+        category_kind[income_name] = "income"
+        category_kind[expense_name] = "expense"
     if any(not isinstance(event, dict) or event.get("factor") not in {"income_pct", "expense_pct", "one_time_income", "one_time_expense"} for event in events):
         raise HTTPException(status_code=400, detail="Each scenario event needs a supported financial factor.")
     for index, event in enumerate(events):
@@ -262,8 +271,11 @@ async def scenario(
         if category not in category_kind:
             raise HTTPException(status_code=400, detail=f"Scenario event {index + 1} must target a mapped monetary category.")
         expected = "income" if event["factor"] in {"income_pct", "one_time_income"} else "expense"
-        kind = category_kind[category]
-        if kind != expected and kind != "signed":
+        if category_kind[category] == "signed":
+            category = f"{category} ({expected})"
+            event["category"] = category
+        kind = category_kind.get(category)
+        if kind != expected:
             raise HTTPException(status_code=400, detail=f"Scenario event {index + 1} targets a category with the wrong financial type.")
         try:
             start_day = date.fromisoformat(event.get("start_date", ""))
