@@ -549,12 +549,18 @@ async def generate_report(
         Paragraph(f"Generated: {datetime.now(timezone.utc).strftime('%d %b %Y, %H:%M UTC')}", styles["BodySmall"]),
         Spacer(1, 5*mm),
     ]
-    def chart_image(fig):
+    def chart_image(fig, max_width=170*mm, max_height=76*mm):
+        # Preserve each chart's aspect ratio so multi-panel figures are not
+        # compressed into a short strip in the PDF.
+        fig_width, fig_height = fig.get_size_inches()
+        aspect = fig_height / max(fig_width, 0.1)
+        width = min(max_width, max_height / max(aspect, 0.01))
+        height = width * aspect
         img_buffer = BytesIO()
         fig.savefig(img_buffer, format="png", dpi=160, bbox_inches="tight", facecolor="white")
         plt.close(fig)
         img_buffer.seek(0)
-        return Image(img_buffer, width=170*mm, height=69*mm)
+        return Image(img_buffer, width=width, height=height)
     def money_fmt(value):
         return "$" + f"{value:,.2f}"
     def dollar_axis(axis):
@@ -605,21 +611,24 @@ async def generate_report(
             table = Table(rows, colWidths=[36*mm, 42*mm, 48*mm, 35*mm], repeatRows=1)
             table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0fa")),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("FONTSIZE",(0,0),(-1,-1),7.5),("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#f8fafd")]),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)]))
             story.extend([table, Paragraph("Only a sample of flagged transactions is shown.", styles["Subtle"])])
-            score_groups = item["rows"].groupby("category")
-            palette = ["#5478df", "#16a37c", "#d68a32", "#8a69d6", "#d45d79"]
-            fig, axes = plt.subplots(len(score_groups), 1, figsize=(9, max(2.2, 2.0 * len(score_groups))), squeeze=False)
-            for index, (category, group) in enumerate(score_groups):
-                scores = group["score"].dropna().to_numpy(dtype=float)
-                if not len(scores):
-                    continue
-                axes[index, 0].hist(scores, bins=5, color=palette[index % len(palette)], alpha=.85, edgecolor="white")
-                axes[index, 0].set_title(str(category), loc="left", fontsize=9, color="#203454")
-                axes[index, 0].grid(axis="y", color="#e8edf3", linewidth=.7)
-                axes[index, 0].tick_params(labelsize=7)
-                for spine in axes[index, 0].spines.values(): spine.set_visible(False)
-            fig.suptitle("Anomaly score distribution by category", x=.08, ha="left", fontsize=11, color="#203454")
+        # A single horizontal chart is more legible in a document than
+        # stacking one histogram panel for every category.
+        flagged_by_category = [entry for entry in item["summary"] if entry["flagged"] > 0]
+        if flagged_by_category:
+            flagged_by_category.sort(key=lambda entry: entry["flagged"])
+            fig, ax = plt.subplots(figsize=(9, max(2.4, 0.42 * len(flagged_by_category) + 1.0)))
+            labels = [str(entry["category"])[:30] for entry in flagged_by_category]
+            counts = [entry["flagged"] for entry in flagged_by_category]
+            bars = ax.barh(labels, counts, color="#5478df", height=.58)
+            ax.bar_label(bars, padding=3, fontsize=7, color="#46556b")
+            ax.set_title("Flagged transactions by category", loc="left", fontsize=11, color="#203454")
+            ax.set_xlabel("Transactions flagged for review", fontsize=8, color="#718096")
+            ax.grid(axis="x", color="#e8edf3", linewidth=.7)
+            ax.set_axisbelow(True)
+            ax.tick_params(labelsize=8, length=0)
+            for spine in ax.spines.values(): spine.set_visible(False)
             fig.tight_layout()
-            story.append(chart_image(fig))
+            story.append(chart_image(fig, max_height=90*mm))
     if "forecast" in results:
         item = results["forecast"]
         story.append(Paragraph("Financial trend forecast", styles["Section"]))
