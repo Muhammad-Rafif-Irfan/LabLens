@@ -52,3 +52,29 @@ def test_forecast_accepts_multipart_fields():
     body = response.json()
     assert len(body["future"]) == 7
     assert "trend_mae" in body["metrics"]
+
+def test_forecast_income_uses_full_transaction_date_range():
+    rows = ["date,amount,category"]
+    start = pd.Timestamp("2026-01-01")
+    for i in range(50):
+        day = (start + pd.Timedelta(days=i)).date()
+        rows.append(f"{day},-450,Operations")
+        if 10 <= i < 40:
+            rows.append(f"{day},1000,Sales")
+    response = client.post(
+        "/api/forecast",
+        files={"file": ("transactions.csv", "\n".join(rows).encode(), "text/csv")},
+        data={"date_col": "date", "amount_col": "amount", "metric": "Income", "horizon": "7"},
+    )
+    assert response.status_code == 200
+    assert len(response.json()["future"]) == 7
+
+
+def test_forecast_rejects_short_history_with_clear_message():
+    response = client.post(
+        "/api/forecast",
+        files={"file": ("transactions.csv", csv_payload(days=20), "text/csv")},
+        data={"date_col": "date", "amount_col": "amount", "metric": "Net cash flow", "horizon": "7"},
+    )
+    assert response.status_code == 400
+    assert "at least 35 calendar days" in response.json()["detail"]
