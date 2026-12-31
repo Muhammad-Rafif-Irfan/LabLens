@@ -42,3 +42,20 @@ footer{color:#929cad}
 .anomaly-visual-grid,.scenario-chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:18px 0}.anomaly-chart-panel,.scenario-chart-panel{min-width:0;padding:18px}.anomaly-chart,.scenario-detail-chart{height:250px;margin-top:10px}.review-list-head{display:flex;align-items:center;justify-content:space-between;margin:20px 0 9px}.review-list-head b{font-size:12px;color:#35445b}.review-list-head span{font-size:10px;color:#929cac}.scenario-chart-grid{margin-top:20px}.scenario-detail-chart{height:265px}.anomaly-chart-panel .panel-head h3,.scenario-chart-panel .panel-head h3{font-size:13px}.anomaly-chart-panel .panel-head small,.scenario-chart-panel .panel-head small{font-size:10px}@media(max-width:760px){.anomaly-visual-grid,.scenario-chart-grid{grid-template-columns:1fr}.anomaly-chart,.scenario-detail-chart{height:230px}}
 
 .anomaly-category-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:18px 0}.category-stat{display:flex;flex-direction:column;gap:6px;padding:15px 16px;border:1px solid #e9edf4;border-radius:13px;background:#fff}.category-stat b{font-size:12px;color:#526078;overflow-wrap:anywhere}.category-stat strong{font-size:19px;color:#26364e}.category-stat small{font-size:10px;color:#8994a5}.anomaly-score-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:16px 0}.anomaly-score-grid .anomaly-chart-panel{min-width:0}@media(max-width:760px){.anomaly-score-grid{grid-template-columns:1fr}}
+
+
+/* Workspace viewport: keep navigation stationary while the content scrolls. */
+html,body,#root{min-height:100%;height:100%}
+.app-shell{height:100dvh;min-height:0;overflow:hidden;align-items:stretch}
+.sidebar{position:sticky;top:0;align-self:flex-start;height:100dvh;min-height:0;overflow-y:auto;overscroll-behavior:contain;flex:0 0 245px}
+.workspace{flex:1 1 auto;min-width:0;width:calc(100% - 245px);height:100dvh;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+@media(max-width:620px){
+  .app-shell{width:100%;min-width:0}
+  .sidebar{width:62px;flex-basis:62px;padding:20px 7px}
+  .workspace{width:calc(100% - 62px);flex:1 1 calc(100% - 62px);padding:22px 12px}
+  .sidebar .brand{font-size:0;padding:0 7px 30px}
+  .sidebar .side-label{font-size:0;padding:0}
+  .sidebar .side-link{justify-content:center;padding:12px 5px;font-size:0}
+  .sidebar .side-link svg{flex:0 0 auto}
+  .sidebar .side-bottom .source-card{display:none}
+}
