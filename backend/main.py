@@ -580,10 +580,38 @@ async def forecast(
         result = forecast_daily_trend(series, horizon)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    # Forecast each selected monetary column independently, in addition to
+    # the aggregate metric above. This preserves the category-level story.
+    import json
+    mappings = json.loads(amount_mappings) if amount_mappings else []
+    column_forecasts = []
+    raw_frame = read_csv(await file.read()) if False else None
+    # The uploaded stream was consumed above, so reconstruct the raw frame from
+    # the already prepared category rows (one category per mapped source column).
+    if mappings:
+        for item in mappings:
+            column_name = str(item["column"])
+            category_rows = data[data["category"] == column_name]
+            column_values = category_rows.groupby(category_rows["_date"].dt.floor("D"))["_amount"].sum()
+            if item["kind"] == "expense":
+                column_values = -column_values
+            column_values = column_values.reindex(calendar, fill_value=0.0)
+            category_series = column_values.rename("amount").rename_axis("_date").reset_index()
+            try:
+                category_result = forecast_daily_trend(category_series, horizon)
+                column_forecasts.append({
+                    "column": column_name,
+                    "kind": item["kind"],
+                    "future": [{"date": row.date.strftime("%Y-%m-%d"), "predicted_amount": float(row.predicted_amount)} for row in category_result["future"].itertuples()],
+                    "metrics": category_result["metrics"],
+                })
+            except ValueError as exc:
+                column_forecasts.append({"column": column_name, "kind": item["kind"], "error": str(exc), "future": [], "metrics": None})
     return {
         "metric": metric,
         "future": [{"date": row.date.strftime("%Y-%m-%d"), "predicted_amount": float(row.predicted_amount)} for row in result["future"].itertuples()],
         "metrics": result["metrics"],
+        "column_forecasts": column_forecasts,
         "holdout": [
             {"date": pd.Timestamp(d).strftime("%Y-%m-%d"), "actual": float(a), "trend": float(p), "last_day": float(n), "weekly": float(s)}
             for d, a, p, n, s in zip(result["holdout_dates"], result["actual"], result["predicted"], result["naive"], result["seasonal"])
