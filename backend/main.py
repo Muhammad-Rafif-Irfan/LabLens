@@ -570,7 +570,9 @@ async def generate_report(
         table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,-1),colors.HexColor("#f5f7fb")),("TEXTCOLOR",(0,0),(-1,-1),colors.HexColor("#34445d")),("FONTNAME",(0,0),(-1,-1),"Helvetica"),("FONTSIZE",(0,0),(-1,-1),8),("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("LEFTPADDING",(0,0),(-1,-1),7),("RIGHTPADDING",(0,0),(-1,-1),7),("TOPPADDING",(0,0),(-1,-1),8),("BOTTOMPADDING",(0,0),(-1,-1),8)]))
         story.extend([table, Spacer(1, 4*mm)])
         fig, ax = plt.subplots(figsize=(9,3.5))
-        ax.plot(item["daily"].index, item["daily"].values, linewidth=1.8, color="#315ee8")
+        daily_values = np.asarray(item["daily"].values, dtype=float)
+        ax.fill_between(item["daily"].index, daily_values, 0, color="#315ee8", alpha=.16)
+        ax.plot(item["daily"].index, daily_values, linewidth=2.0, color="#315ee8")
         ax.axhline(0, color="#9aa6b6", linewidth=.8)
         dollar_axis(ax)
         ax.set_title("Daily net cash flow", loc="left", fontsize=11, color="#203454")
@@ -581,6 +583,14 @@ async def generate_report(
         item = results["anomalies"]
         story.append(Paragraph("Anomaly investigation", styles["Section"]))
         story.append(Paragraph(f"{item['count']} of {item['total']} transactions were flagged for human review ({item['count']/item['total']*100:.1f}%). Flags are review leads, not proof of fraud.", styles["BodySmall"]))
+        if item["summary"]:
+            rows = [["Category", "Transactions", "Flagged", "Flagged share"]]
+            for summary in item["summary"]:
+                share = summary["flagged"] / summary["total"] * 100 if summary["total"] else 0
+                rows.append([str(summary["category"])[:28], f'{summary["total"]:,}', f'{summary["flagged"]:,}', f"{share:.1f}%"])
+            table = Table(rows, colWidths=[55*mm, 35*mm, 30*mm, 35*mm], repeatRows=1)
+            table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0fa")),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("FONTSIZE",(0,0),(-1,-1),7.5),("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#f8fafd")]),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)]))
+            story.append(table)
         if len(item["rows"]):
             fig, ax = plt.subplots(figsize=(9,3.3))
             ax.scatter(item["rows"]["_date"], item["rows"]["_amount"], s=20, color="#d97757", alpha=.8)
@@ -589,18 +599,64 @@ async def generate_report(
             ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelrotation=25, labelsize=7); ax.tick_params(axis="y", labelsize=7)
             for spine in ax.spines.values(): spine.set_visible(False)
             story.append(chart_image(fig))
-            rows = [["Date", "Amount", "Review score"]]
+            rows = [["Date", "Category", "Amount", "Review score"]]
             for _, row in item["rows"].head(8).iterrows():
-                rows.append([row["_date"].strftime("%Y-%m-%d"), money_fmt(row["_amount"]), f"{row['score']:.3f}"])
-            table = Table(rows, colWidths=[45*mm, 55*mm, 40*mm], repeatRows=1)
-            table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0fa")),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("FONTSIZE",(0,0),(-1,-1),8),("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#f8fafd")]),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)]))
+                rows.append([row["_date"].strftime("%Y-%m-%d"), str(row["category"])[:20], money_fmt(row["_amount"]), f"{row['score']:.3f}"])
+            table = Table(rows, colWidths=[36*mm, 42*mm, 48*mm, 35*mm], repeatRows=1)
+            table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0fa")),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("FONTSIZE",(0,0),(-1,-1),7.5),("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#f8fafd")]),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)]))
             story.extend([table, Paragraph("Only a sample of flagged transactions is shown.", styles["Subtle"])])
+            score_groups = item["rows"].groupby("category")
+            palette = ["#5478df", "#16a37c", "#d68a32", "#8a69d6", "#d45d79"]
+            fig, axes = plt.subplots(len(score_groups), 1, figsize=(9, max(2.2, 2.0 * len(score_groups))), squeeze=False)
+            for index, (category, group) in enumerate(score_groups):
+                scores = group["score"].dropna().to_numpy(dtype=float)
+                if not len(scores):
+                    continue
+                axes[index, 0].hist(scores, bins=5, color=palette[index % len(palette)], alpha=.85, edgecolor="white")
+                axes[index, 0].set_title(str(category), loc="left", fontsize=9, color="#203454")
+                axes[index, 0].grid(axis="y", color="#e8edf3", linewidth=.7)
+                axes[index, 0].tick_params(labelsize=7)
+                for spine in axes[index, 0].spines.values(): spine.set_visible(False)
+            fig.suptitle("Anomaly score distribution by category", x=.08, ha="left", fontsize=11, color="#203454")
+            fig.tight_layout()
+            story.append(chart_image(fig))
     if "forecast" in results:
         item = results["forecast"]
         story.append(Paragraph("Financial trend forecast", styles["Section"]))
         future = item["future"]
         fig, ax = plt.subplots(figsize=(9,3.5))
-        ax.plot(future["date"], future["predicted_amount"], marker="o", markersize=3, linewidth=1.8, color="#315ee8")
+        palette = ["#315ee8", "#16a37c", "#d68a32", "#8a69d6", "#d45d79", "#4e9bb8", "#7b8798", "#b19a42"]
+        mappings = json.loads(amount_mappings or "[]")
+        if mappings:
+            plotted = 0
+            for mapping in mappings:
+                column = str(mapping.get("column", ""))
+                kind = mapping.get("kind")
+                subset = data[data["category"] == column]
+                if subset.empty:
+                    continue
+                calendar = pd.date_range(data["_date"].min().floor("D"), data["_date"].max().floor("D"), freq="D")
+                if kind == "income":
+                    subset = subset[subset["_amount"] > 0]
+                    values = subset.groupby(subset["_date"].dt.floor("D"))["_amount"].sum()
+                elif kind == "expense":
+                    subset = subset[subset["_amount"] < 0]
+                    values = -subset.groupby(subset["_date"].dt.floor("D"))["_amount"].sum()
+                else:
+                    values = subset.groupby(subset["_date"].dt.floor("D"))["_amount"].sum()
+                series = values.reindex(calendar, fill_value=0.0).rename("amount").rename_axis("_date").reset_index()
+                try:
+                    category_future = forecast_daily_trend(series, horizon)["future"]
+                except ValueError:
+                    continue
+                ax.plot(category_future["date"], category_future["predicted_amount"], linewidth=1.8, color=palette[plotted % len(palette)], label=column)
+                plotted += 1
+            if plotted:
+                ax.legend(frameon=False, fontsize=7, ncol=2)
+            else:
+                ax.plot(future["date"], future["predicted_amount"], linewidth=1.8, color="#315ee8", label=item["metric"])
+        else:
+            ax.plot(future["date"], future["predicted_amount"], linewidth=1.8, color="#315ee8", label=item["metric"])
         ax.set_title(f"{item['metric']} · {len(future)}-day forecast", loc="left", fontsize=11, color="#203454")
         dollar_axis(ax)
         ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelrotation=25, labelsize=7); ax.tick_params(axis="y", labelsize=7)
@@ -621,10 +677,17 @@ async def generate_report(
         ax.legend(frameon=False, fontsize=8); ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelrotation=25, labelsize=7); ax.tick_params(axis="y", labelsize=7)
         for spine in ax.spines.values(): spine.set_visible(False)
         story.append(chart_image(fig))
-        event_rows = [["Event", "Factor", "Dates", "Value"]]
+        if item.get("category_totals"):
+            category_rows = [["Category", "Type", "Baseline", "Scenario", "Impact"]]
+            for category in item["category_totals"]:
+                category_rows.append([str(category["category"])[:22], category["kind"], money_fmt(category["baseline"]), money_fmt(category["scenario"]), money_fmt(category["impact"])])
+            category_table = Table(category_rows, colWidths=[43*mm, 25*mm, 36*mm, 36*mm, 30*mm], repeatRows=1)
+            category_table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0fa")),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("FONTSIZE",(0,0),(-1,-1),7),("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),("TOPPADDING",(0,0),(-1,-1),5),("BOTTOMPADDING",(0,0),(-1,-1),5)]))
+            story.extend([Paragraph("Category-level impact", styles["BodySmall"]), category_table, Spacer(1, 2*mm)])
+        event_rows = [["Event", "Category", "Factor", "Dates", "Value"]]
         for event in item["events"]:
-            event_rows.append([str(event.get("label") or event["factor"])[:28], event["factor"].replace("_"," "), f"{event['start_date']} – {event.get('end_date') or event['start_date']}", str(event["value"])])
-        table = Table(event_rows, colWidths=[40*mm, 42*mm, 54*mm, 32*mm], repeatRows=1)
+            event_rows.append([str(event.get("label") or event["factor"])[:20], str(event.get("category", ""))[:18], event["factor"].replace("_"," "), f"{event['start_date']} – {event.get('end_date') or event['start_date']}", str(event["value"])])
+        table = Table(event_rows, colWidths=[32*mm, 34*mm, 34*mm, 48*mm, 20*mm], repeatRows=1)
         table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0fa")),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("FONTSIZE",(0,0),(-1,-1),7),("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)]))
         story.extend([table, Paragraph("Scenario values are user-defined assumptions, not causal predictions.", styles["Subtle"])])
     story.extend([Spacer(1, 5*mm), Paragraph("Prepared by LabLens · Analytical decision support · Estimates and anomaly flags require human review.", styles["Subtle"])])
