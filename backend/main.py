@@ -193,11 +193,26 @@ async def anomalies(
     result["anomaly_score"] = scores
     result["date"] = result["_date"].dt.strftime("%Y-%m-%d %H:%M")
     result["amount"] = result["_amount"]
-    rows = result[result["status"] == "Review"].sort_values("anomaly_score").head(100)
+    flagged = result[result["status"] == "Review"].copy()
+    category_summary = []
+    for category, group in result.groupby("category", dropna=False):
+        category_flagged = group[group["status"] == "Review"]
+        category_summary.append({
+            "category": str(category),
+            "total_count": int(len(group)),
+            "flagged_count": int(len(category_flagged)),
+            "flagged_share": float(len(category_flagged) / len(group) * 100) if len(group) else 0.0,
+            "average_score": float(category_flagged["anomaly_score"].mean()) if len(category_flagged) else None,
+        })
+    category_summary.sort(key=lambda item: item["flagged_count"], reverse=True)
+    timeline = flagged.assign(day=flagged["_date"].dt.strftime("%Y-%m-%d")).groupby(["day", "category"]).size().reset_index(name="count")
+    rows = flagged.sort_values("anomaly_score").head(200)
     return {
         "flagged_count": int((labels == -1).sum()),
         "total_count": int(len(data)),
         "contamination": float(contamination),
+        "category_summary": category_summary,
+        "category_timeline": [{"date": row.day, "category": str(row.category), "count": int(row.count)} for row in timeline.itertuples()],
         "review": rows.drop(columns=["_date", "_amount"], errors="ignore").replace({np.nan: None}).to_dict(orient="records"),
     }
 
