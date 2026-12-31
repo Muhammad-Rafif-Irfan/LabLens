@@ -259,6 +259,7 @@ async def generate_report(
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.ticker import FuncFormatter
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_LEFT
     from reportlab.lib.pagesizes import A4
@@ -378,7 +379,9 @@ async def generate_report(
         img_buffer.seek(0)
         return Image(img_buffer, width=170*mm, height=69*mm)
     def money_fmt(value):
-        return "Rp " + f"{value:,.0f}"
+        return "$" + f"{value:,.2f}"
+    def dollar_axis(axis):
+        axis.yaxis.set_major_formatter(FuncFormatter(lambda value, _: "$" + format(value, ",.0f")))
     if "overview" in results:
         item = results["overview"]
         story.append(Paragraph("Financial overview", styles["Section"]))
@@ -392,6 +395,7 @@ async def generate_report(
         fig, ax = plt.subplots(figsize=(9,3.5))
         ax.plot(item["daily"].index, item["daily"].values, linewidth=1.8, color="#315ee8")
         ax.axhline(0, color="#9aa6b6", linewidth=.8)
+        dollar_axis(ax)
         ax.set_title("Daily net cash flow", loc="left", fontsize=11, color="#203454")
         ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelrotation=25, labelsize=7); ax.tick_params(axis="y", labelsize=7)
         for spine in ax.spines.values(): spine.set_visible(False)
@@ -404,6 +408,7 @@ async def generate_report(
             fig, ax = plt.subplots(figsize=(9,3.3))
             ax.scatter(item["rows"]["_date"], item["rows"]["_amount"], s=20, color="#d97757", alpha=.8)
             ax.set_title("Highest-priority flagged transactions", loc="left", fontsize=11, color="#203454")
+            dollar_axis(ax)
             ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelrotation=25, labelsize=7); ax.tick_params(axis="y", labelsize=7)
             for spine in ax.spines.values(): spine.set_visible(False)
             story.append(chart_image(fig))
@@ -434,6 +439,7 @@ async def generate_report(
         ax.step(labels, item["baseline"], where="post", label="Baseline", linewidth=1.7, color="#94a3b8")
         ax.step(labels, item["scenario"], where="post", label="Scenario", linewidth=2, color="#315ee8")
         ax.set_title("Baseline vs scenario net cash flow", loc="left", fontsize=11, color="#203454")
+        dollar_axis(ax)
         ax.legend(frameon=False, fontsize=8); ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelrotation=25, labelsize=7); ax.tick_params(axis="y", labelsize=7)
         for spine in ax.spines.values(): spine.set_visible(False)
         story.append(chart_image(fig))
