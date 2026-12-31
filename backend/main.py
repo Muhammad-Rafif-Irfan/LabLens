@@ -539,20 +539,24 @@ async def generate_report(
         if not isinstance(mappings, list) or len(mappings) < 2 or len(mappings) > 20:
             raise HTTPException(status_code=400, detail="Correlation report requires between 2 and 20 mapped monetary columns.")
         selected_columns = []
-        daily = pd.DataFrame({"_date": pd.to_datetime(data["_date"]).dt.floor("D")})
+        calendar = pd.date_range(data["_date"].min().floor("D"), data["_date"].max().floor("D"), freq="D")
+        daily = pd.DataFrame(index=calendar)
         for mapping in mappings:
             if not isinstance(mapping, dict) or mapping.get("column") not in data["category"].unique() or mapping.get("kind") not in {"signed", "income", "expense"}:
                 raise HTTPException(status_code=400, detail="Correlation report contains an invalid monetary column mapping.")
             column = str(mapping["column"])
             subset = data[data["category"] == column]
-            values = subset.groupby(subset["_date"].dt.floor("D"))["_amount"].sum()
             if mapping["kind"] == "income":
-                values = subset[subset["_amount"] > 0].groupby(subset[subset["_amount"] > 0]["_date"].dt.floor("D"))["_amount"].sum()
+                subset = subset[subset["_amount"] > 0]
+                values = subset.groupby(subset["_date"].dt.floor("D"))["_amount"].sum()
             elif mapping["kind"] == "expense":
-                values = -subset[subset["_amount"] < 0].groupby(subset[subset["_amount"] < 0]["_date"].dt.floor("D"))["_amount"].sum()
-            daily[column] = daily["_date"].map(values).fillna(0.0)
+                subset = subset[subset["_amount"] < 0]
+                values = -subset.groupby(subset["_date"].dt.floor("D"))["_amount"].sum()
+            else:
+                values = subset.groupby(subset["_date"].dt.floor("D"))["_amount"].sum()
+            daily[column] = values.reindex(calendar, fill_value=0.0)
             selected_columns.append(column)
-        aggregated = daily.groupby("_date")[selected_columns].sum(min_count=1).fillna(0.0)
+        aggregated = daily[selected_columns].fillna(0.0)
         if len(aggregated) < 3:
             raise HTTPException(status_code=400, detail="Correlation report requires at least three distinct dates.")
         pearson = aggregated.corr(method="pearson")
