@@ -425,6 +425,7 @@ async def generate_report(
         fig, ax = plt.subplots(figsize=(9,3.5))
         ax.plot(future["date"], future["predicted_amount"], marker="o", markersize=3, linewidth=1.8, color="#315ee8")
         ax.set_title(f"{item['metric']} · {len(future)}-day forecast", loc="left", fontsize=11, color="#203454")
+        dollar_axis(ax)
         ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelrotation=25, labelsize=7); ax.tick_params(axis="y", labelsize=7)
         for spine in ax.spines.values(): spine.set_visible(False)
         story.append(chart_image(fig))
