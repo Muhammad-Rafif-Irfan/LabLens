@@ -403,13 +403,30 @@ async def generate_report(
     if selected["anomalies"]:
         if not 0.005 <= contamination <= 0.10:
             raise HTTPException(status_code=400, detail="Contamination must be between 0.005 and 0.10.")
-        model = IsolationForest(n_estimators=200, contamination=contamination, random_state=42, n_jobs=-1)
-        features = transaction_features(data)
-        labels = model.fit_predict(features)
-        scores = model.decision_function(features)
-        flagged = data.loc[labels == -1].copy()
-        flagged["score"] = scores[labels == -1]
-        results["anomalies"] = {"count": int((labels == -1).sum()), "total": len(data), "rows": flagged.sort_values("score").head(12)}
+        anomaly_data = data.copy()
+        anomaly_data["status"] = "Typical"
+        anomaly_data["score"] = np.nan
+        methods = []
+        for category, indices in anomaly_data.groupby("category").groups.items():
+            group = anomaly_data.loc[indices]
+            if len(group) < 10:
+                methods.append({"category": str(category), "method": "insufficient_samples", "count": int(len(group))})
+                continue
+            model = IsolationForest(n_estimators=200, contamination=contamination, random_state=42, n_jobs=-1)
+            labels = model.fit_predict(transaction_features(group))
+            scores = model.decision_function(transaction_features(group))
+            anomaly_data.loc[indices, "status"] = np.where(labels == -1, "Review", "Typical")
+            anomaly_data.loc[indices, "score"] = scores
+            methods.append({"category": str(category), "method": "category_isolation_forest", "count": int(len(group))})
+        flagged = anomaly_data[anomaly_data["status"] == "Review"].copy()
+        summary = []
+        for category, group in anomaly_data.groupby("category", dropna=False):
+            count = int((group["status"] == "Review").sum())
+            summary.append({"category": str(category), "total": int(len(group)), "flagged": count})
+        results["anomalies"] = {
+            "count": int(len(flagged)), "total": len(data),
+            "rows": flagged.sort_values("score").head(12), "summary": summary, "methods": methods,
+        }
     if selected["forecast"]:
         if metric not in {"Net cash flow", "Income", "Expenses"} or not 7 <= horizon <= 30:
             raise HTTPException(status_code=400, detail="Forecast settings are invalid.")
@@ -430,22 +447,51 @@ async def generate_report(
     if selected["scenario"]:
         if not isinstance(events, list) or not events or not 7 <= scenario_horizon <= 30:
             raise HTTPException(status_code=400, detail="A completed scenario with valid events is required.")
-        # Reuse the scenario endpoint's exact event calculation so the PDF reflects the user's saved simulation.
-        positive = data[data["_amount"] > 0]
-        negative = data[data["_amount"] < 0]
-        calendar = pd.date_range(data["_date"].min().floor("D"), data["_date"].max().floor("D"), freq="D")
-        income = positive.groupby(positive["_date"].dt.floor("D"))["_amount"].sum().reindex(calendar, fill_value=0.0)
-        expenses = -negative.groupby(negative["_date"].dt.floor("D"))["_amount"].sum().reindex(calendar, fill_value=0.0)
-        try:
-            inc_result = forecast_daily_trend(income.rename("amount").rename_axis("_date").reset_index(), scenario_horizon)
-            exp_result = forecast_daily_trend(expenses.rename("amount").rename_axis("_date").reset_index(), scenario_horizon)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        inc = np.maximum(inc_result["future"]["predicted_amount"].to_numpy(dtype=float), 0.0)
-        exp = np.maximum(exp_result["future"]["predicted_amount"].to_numpy(dtype=float), 0.0)
-        dates = pd.DatetimeIndex(pd.to_datetime(inc_result["future"]["date"])).normalize()
-        inc_s, exp_s = inc.copy(), exp.copy()
+        mappings = json.loads(amount_mappings or "[]")
+        if not mappings:
+            mappings = [{"column": "Uncategorized", "kind": "signed"}]
+        category_kind = {str(item["column"]): item["kind"] for item in mappings}
+        signed_categories = {name for name, kind in category_kind.items() if kind == "signed"}
+        scenario_data = data.copy()
+        for name in signed_categories:
+            income_name, expense_name = f"{name} (income)", f"{name} (expense)"
+            scenario_data.loc[(scenario_data["category"] == name) & (scenario_data["_amount"] > 0), "category"] = income_name
+            scenario_data.loc[(scenario_data["category"] == name) & (scenario_data["_amount"] < 0), "category"] = expense_name
+            category_kind[income_name] = "income"
+            category_kind[expense_name] = "expense"
         for event in events:
+            if not isinstance(event, dict) or event.get("factor") not in {"income_pct", "expense_pct", "one_time_income", "one_time_expense"}:
+                raise HTTPException(status_code=400, detail="Scenario event factor is invalid.")
+            category = str(event.get("category", ""))
+            expected = "income" if event["factor"] in {"income_pct", "one_time_income"} else "expense"
+            if category_kind.get(category) == "signed":
+                category = f"{category} ({expected})"
+                event["category"] = category
+            if category_kind.get(category) != expected:
+                raise HTTPException(status_code=400, detail="Scenario event category does not match its financial factor.")
+        calendar = pd.date_range(data["_date"].min().floor("D"), data["_date"].max().floor("D"), freq="D")
+        if len(calendar) < 35:
+            raise HTTPException(status_code=400, detail="Scenario analysis requires at least 35 calendar days.")
+        category_results = {}
+        dates = None
+        for category, group in scenario_data.groupby("category"):
+            kind = category_kind.get(str(category), "signed")
+            daily_raw = group.assign(day=group["_date"].dt.floor("D")).groupby("day")["_amount"].sum().reindex(calendar, fill_value=0.0)
+            effective_kind = kind if kind != "signed" else ("income" if daily_raw.sum() >= 0 else "expense")
+            values = daily_raw if effective_kind == "income" else -daily_raw
+            series = values.clip(lower=0).rename("amount").rename_axis("_date").reset_index()
+            try:
+                future = forecast_daily_trend(series, scenario_horizon)["future"]
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=f"Category {category}: {exc}")
+            baseline = np.maximum(future["predicted_amount"].to_numpy(dtype=float), 0.0)
+            if dates is None:
+                dates = pd.DatetimeIndex(pd.to_datetime(future["date"])).normalize()
+            category_results[str(category)] = {"kind": effective_kind, "baseline": baseline, "scenario": baseline.copy()}
+        for event in events:
+            category = event["category"]
+            if category not in category_results:
+                raise HTTPException(status_code=400, detail=f"Scenario category not found: {category}.")
             try:
                 start_day = pd.Timestamp(event["start_date"])
                 end_day = pd.Timestamp(event.get("end_date") or event["start_date"])
@@ -455,18 +501,30 @@ async def generate_report(
             mask = (dates >= start_day) & (dates <= end_day)
             if not mask.any():
                 raise HTTPException(status_code=400, detail="A scenario event is outside the forecast period.")
-            if event.get("factor") == "income_pct": inc_s[mask] *= 1 + value / 100
-            elif event.get("factor") == "expense_pct": exp_s[mask] *= 1 + value / 100
-            elif event.get("factor") == "one_time_income": inc_s[mask] += value
-            elif event.get("factor") == "one_time_expense": exp_s[mask] += value
-            else: raise HTTPException(status_code=400, detail="Scenario event factor is invalid.")
+            target = category_results[category]["scenario"]
+            if event["factor"].endswith("_pct"):
+                target[mask] *= 1 + value / 100
+            else:
+                target[mask] += value
+        base_income = sum(item["baseline"].sum() for item in category_results.values() if item["kind"] == "income")
+        base_expenses = sum(item["baseline"].sum() for item in category_results.values() if item["kind"] == "expense")
+        scenario_income = sum(item["scenario"].sum() for item in category_results.values() if item["kind"] == "income")
+        scenario_expenses = sum(item["scenario"].sum() for item in category_results.values() if item["kind"] == "expense")
+        baseline_daily = np.zeros(len(dates))
+        scenario_daily = np.zeros(len(dates))
+        for item in category_results.values():
+            sign = 1 if item["kind"] == "income" else -1
+            baseline_daily += sign * item["baseline"]
+            scenario_daily += sign * item["scenario"]
         results["scenario"] = {
-            "dates": dates, "baseline": inc-exp, "scenario": inc_s-exp_s,
-            "base_income": float(inc.sum()), "base_expenses": float(exp.sum()),
-            "income": float(inc_s.sum()), "expenses": float(exp_s.sum()),
-            "base_net": float((inc-exp).sum()), "net": float((inc_s-exp_s).sum()),
+            "dates": dates, "baseline": baseline_daily, "scenario": scenario_daily,
+            "base_income": float(base_income), "base_expenses": float(base_expenses),
+            "income": float(scenario_income), "expenses": float(scenario_expenses),
+            "base_net": float(base_income - base_expenses), "net": float(scenario_income - scenario_expenses),
             "events": events,
+            "category_totals": [{"category": category, "kind": item["kind"], "baseline": float(item["baseline"].sum()), "scenario": float(item["scenario"].sum()), "impact": float(item["scenario"].sum() - item["baseline"].sum())} for category, item in category_results.items()],
         }
+
 
     buffer = BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=A4, rightMargin=17*mm, leftMargin=17*mm, topMargin=17*mm, bottomMargin=17*mm, title="LabLens Financial Review")
