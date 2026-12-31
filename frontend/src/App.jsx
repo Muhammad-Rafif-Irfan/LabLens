@@ -231,8 +231,14 @@ function App() {
       if (!day) return;
       byDate.set(day,(byDate.get(day)||0)+1);
     });
-    const buckets = [{label:"0–0.2",min:0,max:.2},{label:"0.2–0.4",min:.2,max:.4},{label:"0.4–0.6",min:.4,max:.6},{label:"0.6–0.8",min:.6,max:.8},{label:"0.8–1.0",min:.8,max:1}];
-    const scores = buckets.map(bucket=>({...bucket,count:rows.filter(row=>Math.min(1,Math.abs(Number(row.anomaly_score)||0))>=bucket.min && Math.min(1,Math.abs(Number(row.anomaly_score)||0))<(bucket.max===1?1.000001:bucket.max)).length}));
+    const rawScores = rows.map(row=>Number(row.anomaly_score)).filter(Number.isFinite);
+    const minScore = rawScores.length ? Math.min(...rawScores) : 0;
+    const maxScore = rawScores.length ? Math.max(...rawScores) : 1;
+    const span = Math.max(maxScore-minScore,1e-6);
+    const scores = Array.from({length:5},(_,index)=>{
+      const lower=minScore+span*index/5, upper=minScore+span*(index+1)/5;
+      return {label:lower.toFixed(3),count:rawScores.filter(value=>value>=lower && (index===4?value<=upper:value<upper)).length};
+    });
     return {timeline:[...byDate.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([date,count])=>({date,flagged:count})),scores};
   },[anomalies]);
   const columnForecastChartData = useMemo(() => {
