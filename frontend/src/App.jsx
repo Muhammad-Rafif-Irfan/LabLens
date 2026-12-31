@@ -24,12 +24,37 @@ function makeDemoCsv() {
   return rows.map(r => r.join(",")).join("\n");
 }
 
+function formatApiError(detail, status) {
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail.map((item) => {
+      if (typeof item === "string") return item;
+      if (item && typeof item === "object") {
+        const location = Array.isArray(item.loc) ? item.loc.filter((part) => part !== "body").join(" → ") : "";
+        const message = item.msg || item.message || JSON.stringify(item);
+        return location ? `${location}: ${message}` : message;
+      }
+      return String(item);
+    });
+    if (messages.length) return messages.join("; ");
+  }
+  if (detail && typeof detail === "object") {
+    return detail.message || detail.msg || JSON.stringify(detail);
+  }
+  return status ? `Request failed (HTTP ${status}).` : "The request failed. Please try again.";
+}
+
 async function postFile(path, file, fields = {}) {
   const form = new FormData(); form.append("file", file);
   Object.entries(fields).forEach(([k,v]) => form.append(k, String(v)));
-  const response = await fetch(API + path, { method:"POST", body:form });
+  let response;
+  try {
+    response = await fetch(API + path, { method:"POST", body:form });
+  } catch {
+    throw new Error("Cannot reach the LabLens API. Check the backend URL and try again.");
+  }
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.detail || "The request failed.");
+  if (!response.ok) throw new Error(formatApiError(body.detail ?? body, response.status));
   return body;
 }
 
