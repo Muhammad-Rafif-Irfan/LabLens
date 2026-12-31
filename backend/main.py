@@ -573,6 +573,12 @@ async def generate_report(
         item = results["anomalies"]
         story.append(Paragraph("Anomaly investigation", styles["Section"]))
         story.append(Paragraph(f"{item['count']} of {item['total']} transactions were flagged for human review ({item['count']/item['total']*100:.1f}%). Flags are review leads, not proof of fraud.", styles["BodySmall"]))
+        summary_rows = [["Monetary category", "Transactions", "Flagged"]]
+        for entry in item["summary"]:
+            summary_rows.append([entry["category"][:38], str(entry["total"]), str(entry["flagged"])])
+        summary_table = Table(summary_rows, colWidths=[82*mm, 35*mm, 35*mm], repeatRows=1)
+        summary_table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0fa")),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("FONTSIZE",(0,0),(-1,-1),8),("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#f8fafd")]),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)]))
+        story.extend([summary_table, Spacer(1, 3*mm), Paragraph("Isolation Forest is fitted independently for each category with at least 10 transactions. Categories below that threshold are not scored.", styles["Subtle"])])
         if len(item["rows"]):
             fig, ax = plt.subplots(figsize=(9,3.3))
             ax.scatter(item["rows"]["_date"], item["rows"]["_amount"], s=20, color="#d97757", alpha=.8)
@@ -613,12 +619,17 @@ async def generate_report(
         ax.legend(frameon=False, fontsize=8); ax.grid(axis="y", color="#e8edf3", linewidth=.7); ax.tick_params(axis="x", labelrotation=25, labelsize=7); ax.tick_params(axis="y", labelsize=7)
         for spine in ax.spines.values(): spine.set_visible(False)
         story.append(chart_image(fig))
-        event_rows = [["Event", "Factor", "Dates", "Value"]]
+        category_rows = [["Category", "Type", "Baseline", "Scenario", "Impact"]]
+        for entry in item["category_totals"]:
+            category_rows.append([entry["category"][:25], entry["kind"].title(), money_fmt(entry["baseline"]), money_fmt(entry["scenario"]), money_fmt(entry["impact"])])
+        category_table = Table(category_rows, colWidths=[43*mm, 24*mm, 34*mm, 34*mm, 33*mm], repeatRows=1)
+        category_table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0fa")),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("FONTSIZE",(0,0),(-1,-1),7),("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)]))
+        event_rows = [["Event", "Category", "Factor", "Dates", "Value"]]
         for event in item["events"]:
-            event_rows.append([str(event.get("label") or event["factor"])[:28], event["factor"].replace("_"," "), f"{event['start_date']} – {event.get('end_date') or event['start_date']}", str(event["value"])])
-        table = Table(event_rows, colWidths=[40*mm, 42*mm, 54*mm, 32*mm], repeatRows=1)
+            event_rows.append([str(event.get("label") or event["factor"])[:20], str(event.get("category", "—"))[:20], event["factor"].replace("_"," "), f"{event['start_date']} – {event.get('end_date') or event['start_date']}", money_fmt(float(event["value"])) if event["factor"].startswith("one_time") else f"{float(event['value']):+.1f}%"])
+        table = Table(event_rows, colWidths=[30*mm, 35*mm, 34*mm, 47*mm, 22*mm], repeatRows=1)
         table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#eaf0fa")),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("FONTSIZE",(0,0),(-1,-1),7),("GRID",(0,0),(-1,-1),.35,colors.HexColor("#e1e7ef")),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)]))
-        story.extend([table, Paragraph("Scenario values are user-defined assumptions, not causal predictions.", styles["Subtle"])])
+        story.extend([Paragraph("Category-level impact", styles["Section"]), category_table, Spacer(1, 3*mm), Paragraph("Applied scenario events", styles["Section"]), table, Paragraph("Scenario values are user-defined assumptions, not causal predictions. Each event is applied only to its selected monetary category.", styles["Subtle"])])
     story.extend([Spacer(1, 5*mm), Paragraph("Prepared by LabLens · Analytical decision support · Estimates and anomaly flags require human review.", styles["Subtle"])])
     doc.build(story)
     buffer.seek(0)
