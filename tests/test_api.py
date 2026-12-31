@@ -108,3 +108,33 @@ def test_scenario_rejects_change_outside_supported_range():
     )
     assert response.status_code == 400
     assert "between -100% and 100%" in response.json()["detail"]
+
+
+def test_scenario_applies_multiple_dated_events_only_on_selected_days():
+    events = [
+        {"label": "Sales campaign", "factor": "income_pct", "start_date": "2026-03-02", "end_date": "2026-03-03", "value": 50},
+        {"label": "Equipment purchase", "factor": "one_time_expense", "start_date": "2026-03-05", "end_date": "2026-03-05", "value": 2500},
+    ]
+    response = client.post(
+        "/api/scenario",
+        files={"file": ("transactions.csv", csv_payload(days=60), "text/csv")},
+        data={"date_col": "date", "amount_col": "amount", "horizon": "7", "scenario_events": __import__("json").dumps(events)},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["events"]) == 2
+    days = {row["date"]: row for row in body["daily"]}
+    assert days["2026-03-02"]["scenario_income"] > days["2026-03-02"]["baseline_income"]
+    assert days["2026-03-04"]["scenario_income"] == days["2026-03-04"]["baseline_income"]
+    assert days["2026-03-05"]["scenario_expenses"] == days["2026-03-05"]["baseline_expenses"] + 2500
+
+
+def test_scenario_rejects_event_outside_forecast_horizon():
+    events = [{"factor": "income_pct", "start_date": "2027-01-01", "end_date": "2027-01-01", "value": 20}]
+    response = client.post(
+        "/api/scenario",
+        files={"file": ("transactions.csv", csv_payload(days=60), "text/csv")},
+        data={"date_col": "date", "amount_col": "amount", "horizon": "7", "scenario_events": __import__("json").dumps(events)},
+    )
+    assert response.status_code == 400
+    assert "outside the forecast period" in response.json()["detail"]
