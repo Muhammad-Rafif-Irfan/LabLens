@@ -35,7 +35,7 @@ An anomaly flag is a **review lead, not proof of fraud**. A forecast is an estim
 
 ## Technology stack
 
-![LabLens application architecture](assets/lablens-architecture.svg)
+![LabLens application architecture](assets/lablens-technical-architecture.webp)
 
 | Layer | Technology | Responsibility |
 |---|---|---|
