@@ -4,7 +4,7 @@ This document describes the React + FastAPI migration on `migration/react-fastap
 
 ## High-level architecture
 
-![LabLens application architecture](../assets/lablens-architecture.svg)
+![LabLens application architecture](../assets/lablens-technical-architecture.webp)
 
 The application is split into a browser-based frontend and a stateless API. The frontend owns the workspace state and visualizations. The API receives CSV data, validates and transforms it, runs the selected analysis, and returns JSON or a generated PDF.
 
